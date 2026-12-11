@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -173,7 +174,7 @@ func (s *MCPServer) resolveWorkspaceRoot(ctx context.Context, workspaceID uuid.U
 		_ = s.safePool().QueryRow(ctx, `SELECT COUNT(*)::int FROM repositories WHERE workspace_id = $1`, workspaceID).Scan(&repoCount)
 	}
 	if repoCount == 0 {
-		isoRoot := filepath.Join(os.TempDir(), "garuda-workspaces", wsName)
+		isoRoot := isolatedWorkspaceDir(wsName)
 		_ = os.MkdirAll(isoRoot, 0755)
 		return isoRoot, true
 	}
@@ -184,12 +185,21 @@ func (s *MCPServer) resolveWorkspaceSafeOutputPath(ctx context.Context, workspac
 	wsRoot, isIsolated := s.resolveWorkspaceRoot(ctx, workspaceID, wsName)
 	for _, key := range []string{"output", "output_path", "path", "file"} {
 		if raw, ok := args[key].(string); ok && strings.TrimSpace(raw) != "" {
+			// An output path must stay inside the workspace root or the
+			// temp directory; anything else falls back to the default.
 			cleaned := filepath.Clean(strings.TrimSpace(raw))
-			if strings.HasPrefix(cleaned, "/tmp/") || strings.HasPrefix(cleaned, os.TempDir()) {
-				return cleaned, cleaned
+			if filepath.IsAbs(cleaned) {
+				if safe, ok := confinePath(os.TempDir(), cleaned); ok {
+					return safe, safe
+				}
 			}
-			if !filepath.IsAbs(cleaned) && !strings.HasPrefix(cleaned, "..") {
-				return filepath.Join(wsRoot, cleaned), filepath.ToSlash(cleaned)
+			if safe, ok := confinePath(wsRoot, cleaned); ok {
+				realRoot := wsRoot
+				if r, err := filepath.EvalSymlinks(wsRoot); err == nil {
+					realRoot = r
+				}
+				rel, _ := filepath.Rel(realRoot, safe)
+				return safe, filepath.ToSlash(rel)
 			}
 		}
 	}
@@ -549,7 +559,10 @@ func (s *MCPServer) handleDecideLogicVariant(args map[string]interface{}) (inter
 		return ReadOnlyRejection("garuda.decide_logic_variant"), nil
 	}
 	ctx := context.Background()
-	tenantID, workspaceID, _ := s.resolveTenantAndWorkspace(args)
+	tenantID, workspaceID, err := s.resolveTenantAndWorkspace(args)
+	if err != nil {
+		return nil, err
+	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
 
 	variantID, _ := args["variant_id"].(string)
@@ -865,7 +878,10 @@ func (s *MCPServer) handleReconcileDataAudit(args map[string]interface{}) (inter
 		return ReadOnlyRejection("garuda.reconcile_data_audit"), nil
 	}
 	ctx := context.Background()
-	_, workspaceID, _ := s.resolveTenantAndWorkspace(args)
+	_, workspaceID, err := s.resolveTenantAndWorkspace(args)
+	if err != nil {
+		return nil, err
+	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
 
 	auditID, _ := args["audit_id"].(string)
@@ -937,7 +953,10 @@ func (s *MCPServer) handleSynthesizeRulebook(args map[string]interface{}) (inter
 		return ReadOnlyRejection("garuda.synthesize_rulebook"), nil
 	}
 	ctx := context.Background()
-	tenantID, workspaceID, _ := s.resolveTenantAndWorkspace(args)
+	tenantID, workspaceID, err := s.resolveTenantAndWorkspace(args)
+	if err != nil {
+		return nil, err
+	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
 
 	var pool *pgxpool.Pool
@@ -949,7 +968,7 @@ func (s *MCPServer) handleSynthesizeRulebook(args map[string]interface{}) (inter
 	draftAbsPath, draftDisplayPath := s.resolveWorkspaceSafeOutputPath(ctx, workspaceID, wsName, args, filepath.Join(".garuda", "DRAFT_BASE_RULEBOOK.md"))
 	_ = os.MkdirAll(filepath.Dir(draftAbsPath), 0755)
 
-	activePolicies, _, _, _ := policy.LoadActivePolicies(ctx, pool, tenantID, resolveMCPPolicyDir(""))
+	activePolicies, _, _, _ := policy.LoadActivePolicies(ctx, pool, tenantID, workspaceID, resolveMCPPolicyDirForWorkspace(ctx, pool, workspaceID, wsName, ""))
 
 	var b strings.Builder
 	b.WriteString("# GARUDA AUTO-SYNTHESIZED BASE RULEBOOK (DRAFT FOR HUMAN APPROVAL)\n\n")
@@ -1068,7 +1087,10 @@ func (s *MCPServer) handleApproveBaseRulebook(args map[string]interface{}) (inte
 		return ReadOnlyRejection("garuda.approve_base_rulebook"), nil
 	}
 	ctx := context.Background()
-	tenantID, workspaceID, _ := s.resolveTenantAndWorkspace(args)
+	tenantID, workspaceID, err := s.resolveTenantAndWorkspace(args)
+	if err != nil {
+		return nil, err
+	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
 
 	suppliedApprover, _ := args["approved_by"].(string)
@@ -1110,6 +1132,15 @@ func (s *MCPServer) handleApproveBaseRulebook(args map[string]interface{}) (inte
 	} else {
 		renderedContent += fmt.Sprintf("\n- **Proposed By MCP Agent**: `%s` at `%s` (Awaiting Human CLI Co-Sign)\n", callerAgent, time.Now().UTC().Format(time.RFC3339))
 	}
+	fingerprint := ""
+	approvedAt := time.Now().UTC()
+	if humanVerified {
+		fingerprint, _, _, err = policy.EffectivePolicyFingerprint(ctx, s.safePool(), tenantID, workspaceID, resolveMCPPolicyDirForWorkspace(ctx, s.safePool(), workspaceID, wsName, ""))
+		if err != nil {
+			return nil, err
+		}
+		renderedContent += fmt.Sprintf("- **Policy Set Fingerprint**: %s\n", fingerprint)
+	}
 	contentHashHex, hashHex := computeRFC6962LeafAndContentHash([]byte(renderedContent))
 	renderedContent += fmt.Sprintf("- **Content SHA-256 Digest**: `%s`\n", contentHashHex)
 	renderedContent += fmt.Sprintf("- **RFC 6962 Domain-Separated Merkle Leaf Hash (0x00 || content)**: `%s`\n", hashHex)
@@ -1117,7 +1148,14 @@ func (s *MCPServer) handleApproveBaseRulebook(args map[string]interface{}) (inte
 		return nil, fmt.Errorf("write rulebook to %s: %w", targetDisplayPath, err)
 	}
 
-	if s.store != nil && s.safePool() != nil && workspaceID != uuid.Nil {
+	if humanVerified && s.safePool() != nil {
+		if err := policy.SaveRulebookApproval(ctx, s.safePool(), tenantID, workspaceID, policy.RulebookApproval{
+			Title: "Garuda Base Architecture & Data Logic Rulebook", Content: renderedContent, Approver: approvedBy,
+			Digest: hashHex, Fingerprint: fingerprint, ApprovedAt: approvedAt,
+		}); err != nil {
+			return nil, err
+		}
+	} else if !humanVerified && s.store != nil && s.safePool() != nil && workspaceID != uuid.Nil {
 		_, _ = s.safePool().Exec(ctx, `
 			INSERT INTO synthesized_rulebooks (
 				tenant_id, workspace_id, version_tag, status, title, markdown_content, approved_by, approved_at, merkle_hash
@@ -1127,20 +1165,21 @@ func (s *MCPServer) handleApproveBaseRulebook(args map[string]interface{}) (inte
 	}
 
 	out := map[string]interface{}{
-		"status":                respStatus,
-		"rulebook_status":       rulebookStatus,
-		"workspace":             wsName,
-		"proposed_path":         targetDisplayPath,
-		"output_path":           targetDisplayPath,
-		"approved_by":           approvedBy,
-		"proposed_by":           callerAgent,
-		"actor_channel":         "MCP_AGENT",
-		"human_cli_verified":    humanVerified,
-		"recorded_at":           time.Now().UTC().Format(time.RFC3339),
-		"content_sha256":        contentHashHex,
-		"rfc6962_leaf_hash":     hashHex,
-		"merkle_hash":           hashHex,
-		"human_action_required": fmt.Sprintf("garuda rulebook approve --workspace %s --by <human-name>", wsName),
+		"status":                 respStatus,
+		"rulebook_status":        rulebookStatus,
+		"workspace":              wsName,
+		"proposed_path":          targetDisplayPath,
+		"output_path":            targetDisplayPath,
+		"approved_by":            approvedBy,
+		"proposed_by":            callerAgent,
+		"actor_channel":          "MCP_AGENT",
+		"human_cli_verified":     humanVerified,
+		"recorded_at":            time.Now().UTC().Format(time.RFC3339),
+		"policy_set_fingerprint": fingerprint,
+		"content_sha256":         contentHashHex,
+		"rfc6962_leaf_hash":      hashHex,
+		"merkle_hash":            hashHex,
+		"human_action_required":  fmt.Sprintf("garuda rulebook approve --workspace %s --by <human-name>", wsName),
 	}
 	if humanVerified {
 		out["approved_path"] = targetDisplayPath
@@ -1159,7 +1198,10 @@ func (s *MCPServer) handleCriticalityTiers(args map[string]interface{}) (interfa
 		return ReadOnlyRejection("garuda.criticality_tiers"), nil
 	}
 	ctx := context.Background()
-	tenantID, workspaceID, _ := s.resolveTenantAndWorkspace(args)
+	tenantID, workspaceID, err := s.resolveTenantAndWorkspace(args)
+	if err != nil {
+		return nil, err
+	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
 
 	tierFilter, _ := args["tier_filter"].(string)
@@ -1238,19 +1280,28 @@ func (s *MCPServer) handleCriticalityTiers(args map[string]interface{}) (interfa
 	}
 	var pkgStats []pkgStat
 	if pool != nil && workspaceID != uuid.Nil {
+		// symbol_pattern is the package's most-called entity, not an
+		// arbitrary one (MAX(name) picked the alphabetically last symbol).
 		rows, err := pool.Query(ctx, `
-			SELECT COALESCE(NULLIF(e.package, ''), 'root') AS pkg,
-			       COUNT(DISTINCT e.id)::int AS ents,
-			       COUNT(DISTINCT c.from_entity_id)::int AS callers,
-			        COALESCE(MAX(e.name), '') AS sample_sym
-			FROM entities e
-			LEFT JOIN claims c ON c.workspace_id = e.workspace_id AND c.to_entity_id = e.id
-			WHERE e.workspace_id = $1
-			  AND e.kind NOT IN ('external', 'package', 'file', 'module')
-			  AND COALESCE(e.file_path, '') NOT ILIKE '%garuda-validation%'
-			  AND COALESCE(e.package, '') NOT ILIKE 'sqlmodel%'
-		`+ExcludeFixturesSQL("e.file_path", false)+`
-			GROUP BY COALESCE(NULLIF(e.package, ''), 'root')
+			WITH per_entity AS (
+				SELECT COALESCE(NULLIF(e.package, ''), 'root') AS pkg,
+				       e.name,
+				       COUNT(DISTINCT c.from_entity_id)::int AS callers
+				FROM entities e
+				LEFT JOIN claims c ON c.workspace_id = e.workspace_id AND c.to_entity_id = e.id`+store.FromProductionCodeSQL("c")+`
+				WHERE e.workspace_id = $1
+				  AND e.kind NOT IN ('external', 'package', 'file', 'module')
+				  AND COALESCE(e.file_path, '') NOT ILIKE '%garuda-validation%'
+				  AND COALESCE(e.package, '') NOT ILIKE 'sqlmodel%'
+			`+ExcludeFixturesSQL("e.file_path", false)+store.ProductionCodeSQL("e")+`
+				GROUP BY e.id, COALESCE(NULLIF(e.package, ''), 'root'), e.name
+			)
+			SELECT pkg,
+			       COUNT(*)::int AS ents,
+			       COALESCE(SUM(callers), 0)::int AS callers,
+			       COALESCE((ARRAY_AGG(name ORDER BY callers DESC, name ASC))[1], '') AS top_sym
+			FROM per_entity
+			GROUP BY pkg
 			ORDER BY callers DESC, ents DESC, pkg ASC
 			LIMIT 12
 		`, workspaceID)
@@ -1316,12 +1367,20 @@ func (s *MCPServer) handleCriticalityTiers(args map[string]interface{}) (interfa
 // and includes a deterministic hash of `(subject, predicate, object)` in every `doc_id` (fixing B-11).
 func (s *MCPServer) handleDocsGraph(args map[string]interface{}) (interface{}, error) {
 	ctx := context.Background()
-	tenantID, workspaceID, _ := s.resolveTenantAndWorkspace(args)
+	tenantID, workspaceID, err := s.resolveTenantAndWorkspace(args)
+	if err != nil {
+		return nil, err
+	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
 	docTypeFilter, _ := args["doc_type"].(string)
 	docTypeFilter = strings.ToUpper(strings.TrimSpace(docTypeFilter))
+	knowledgeQuery, _ := args["query"].(string)
+	includeKnowledge := true
+	if v, ok := args["include_knowledge"].(bool); ok {
+		includeKnowledge = v
+	}
 
-	policyDir := resolveMCPPolicyDir("")
+	policyDir := resolveMCPPolicyDirForWorkspace(ctx, s.safePool(), workspaceID, wsName, "")
 
 	components := make([]map[string]interface{}, 0)
 	byDocType := map[string]int{"ADR": 0, "SPEC": 0, "POLICY": 0}
@@ -1335,7 +1394,7 @@ func (s *MCPServer) handleDocsGraph(args map[string]interface{}) (interface{}, e
 	}
 
 	// 1. Load all active POLICY documents from Single Policy Registry (B-10: includes all 3 active policies!)
-	activePolicies, _, _, _ := policy.LoadActivePolicies(ctx, pool, tenantID, policyDir)
+	activePolicies, _, _, _ := policy.LoadActivePolicies(ctx, pool, tenantID, workspaceID, policyDir)
 	for _, pp := range activePolicies {
 		if pp.Policy == nil {
 			continue
@@ -1489,6 +1548,19 @@ func (s *MCPServer) handleDocsGraph(args map[string]interface{}) (interface{}, e
 	if counts.Entities == 0 {
 		graphSourceMode = "policy_and_claims_unindexed"
 	}
+	var knowledgeItems []knowledge.DocKnowledgeItem
+	if includeKnowledge && pool != nil && workspaceID != uuid.Nil {
+		cs := store.NewClaimStore(pool)
+		if items, kErr := cs.SearchDocumentKnowledge(ctx, tenantID, workspaceID, knowledgeQuery, "", 50); kErr == nil {
+			for i := range items {
+				items[i].DocumentPath = sanitizeMCPFilePath(items[i].DocumentPath)
+				docSet[items[i].DocumentPath] = true
+			}
+			knowledgeItems = items
+		}
+	}
+	docCount = len(docSet)
+
 	return map[string]interface{}{
 		"workspace":              wsName,
 		"graph_source_mode":      graphSourceMode,
@@ -1497,6 +1569,8 @@ func (s *MCPServer) handleDocsGraph(args map[string]interface{}) (interface{}, e
 		"components_count":       len(components),
 		"by_doc_type":            byDocType,
 		"components_by_doc_type": componentsByDocType,
+		"knowledge_count":        len(knowledgeItems),
+		"knowledge_items":        knowledgeItems,
 		"tier_counts": map[string]int{
 			"tier_1_documents":            docCount,
 			"tier_2_normative_rules":      ruleCount,
@@ -1525,33 +1599,54 @@ func (s *MCPServer) handleDocsIngest(args map[string]interface{}) (interface{}, 
 		return ReadOnlyRejection("garuda.docs_ingest"), nil
 	}
 	ctx := context.Background()
-	tenantID, workspaceID, _ := s.resolveTenantAndWorkspace(args)
+	tenantID, workspaceID, err := s.resolveTenantAndWorkspace(args)
+	if err != nil {
+		return nil, err
+	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
 
 	wsRoot, isIsolatedEmpty := s.resolveWorkspaceRoot(ctx, workspaceID, wsName)
 
-	targetPath, _ := args["path"].(string)
-	targetPath = strings.TrimSpace(targetPath)
-	displayPath := targetPath
-	if targetPath == "" {
+	rawPath, _ := args["path"].(string)
+	rawPath = strings.TrimSpace(rawPath)
+	displayPath := rawPath
+	targetPath := ""
+	if rawPath == "" {
 		targetPath = filepath.Join(wsRoot, "docs", "adr")
 		displayPath = "docs/adr"
-	} else if !filepath.IsAbs(targetPath) {
-		targetPath = filepath.Join(wsRoot, targetPath)
 	} else {
-		// Reject absolute paths outside the isolated workspace root when running in an isolated empty workspace
-		if isIsolatedEmpty && !strings.HasPrefix(filepath.Clean(targetPath), wsRoot) {
+		// The path must lie inside the workspace root (or, outside an
+		// isolated workspace, another allowed root such as ~/.garuda/repos).
+		roots := []string{wsRoot}
+		if !isIsolatedEmpty {
+			roots = append(roots, mcpAllowedRoots()...)
+		}
+		safe, ok := confineToAny(roots, rawPath)
+		if !ok && isIsolatedEmpty {
 			return map[string]interface{}{
 				"status":             "isolated_empty_workspace",
 				"workspace":          wsName,
 				"workspace_isolated": true,
-				"path":               sanitizeMCPFilePath(targetPath),
+				"path":               sanitizeMCPFilePath(rawPath),
 				"files_processed":    0,
 				"claims_extracted":   0,
-				"reason":             fmt.Sprintf("workspace %q has 0 indexed repositories; path %q is outside isolated workspace root", wsName, sanitizeMCPFilePath(targetPath)),
+				"reason":             fmt.Sprintf("workspace %q has 0 indexed repositories; path %q is outside isolated workspace root", wsName, sanitizeMCPFilePath(rawPath)),
 			}, nil
 		}
-		displayPath = sanitizeMCPFilePath(targetPath)
+		if !ok {
+			return map[string]interface{}{
+				"status":           "path_not_allowed",
+				"workspace":        wsName,
+				"path":             sanitizeMCPFilePath(rawPath),
+				"files_processed":  0,
+				"claims_extracted": 0,
+				"reason":           "path is outside the workspace and the directories Garuda may read; add its parent to GARUDA_MCP_ALLOWED_ROOTS, or use `garuda docs ingest` from the CLI",
+			}, nil
+		}
+		targetPath = safe
+		if filepath.IsAbs(rawPath) {
+			displayPath = sanitizeMCPFilePath(targetPath)
+		}
 	}
 
 	if isIsolatedEmpty {
@@ -1569,29 +1664,58 @@ func (s *MCPServer) handleDocsIngest(args map[string]interface{}) (interface{}, 
 	}
 
 	extracted := 0
+	knowledgeExtracted := 0
 	filesProcessed := 0
+	skipped := []map[string]string{}
 	if s.store != nil && s.safePool() != nil {
 		claimStore := store.NewClaimStore(s.safePool())
 		info, err := os.Stat(targetPath)
 		if err == nil {
 			var files []string
 			if info.IsDir() {
-				entries, _ := os.ReadDir(targetPath)
-				for _, e := range entries {
-					if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".md") {
-						files = append(files, filepath.Join(targetPath, e.Name()))
-					}
-				}
+				recursive, _ := args["recursive"].(bool)
+				files = collectIngestFiles(targetPath, recursive)
 			} else {
 				files = append(files, targetPath)
 			}
 			for _, f := range files {
-				if claims, pErr := markdown.ParseADR(f, tenantID, wsName); pErr == nil && len(claims) > 0 {
+				sanitizedDocPath := sanitizeMCPFilePath(f)
+				repoRev := ""
+				if revOut, rErr := exec.Command("git", "-C", filepath.Dir(f), "rev-parse", "HEAD").Output(); rErr == nil {
+					repoRev = strings.TrimSpace(string(revOut))
+				}
+				kItems, kErr := knowledge.ExtractStructuredKnowledge(f, sanitizedDocPath, repoRev)
+				fileHadKnowledge := false
+				if kErr == nil {
+					if saveErr := claimStore.SaveDocumentKnowledge(ctx, tenantID, wsName, sanitizedDocPath, kItems); saveErr == nil && len(kItems) > 0 {
+						knowledgeExtracted += len(kItems)
+						fileHadKnowledge = true
+					}
+				}
+				ext := strings.ToLower(filepath.Ext(f))
+				if ext == ".yaml" || ext == ".yml" || ext == ".json" {
+					if fileHadKnowledge {
+						filesProcessed++
+					}
+					continue
+				}
+				claims, pErr := parseDocumentClaims(f, tenantID, wsName)
+				if pErr != nil {
+					if fileHadKnowledge {
+						filesProcessed++
+						continue
+					}
+					skipped = append(skipped, map[string]string{"path": sanitizedDocPath, "reason": pErr.Error()})
+					continue
+				}
+				if len(claims) > 0 {
 					for i := range claims {
 						claims[i].DocumentPath = sanitizeMCPFilePath(claims[i].DocumentPath)
 					}
 					_ = claimStore.SaveClaims(ctx, claims)
 					extracted += len(claims)
+					filesProcessed++
+				} else if fileHadKnowledge {
 					filesProcessed++
 				}
 			}
@@ -1603,13 +1727,74 @@ func (s *MCPServer) handleDocsIngest(args map[string]interface{}) (interface{}, 
 	}
 
 	return map[string]interface{}{
-		"status":             "ingested",
-		"workspace":          wsName,
-		"workspace_isolated": true,
-		"path":               displayPath,
-		"files_processed":    filesProcessed,
-		"claims_extracted":   extracted,
+		"status":                    "ingested",
+		"workspace":                 wsName,
+		"workspace_isolated":        true,
+		"path":                      displayPath,
+		"files_processed":           filesProcessed,
+		"claims_extracted":          extracted,
+		"knowledge_facts_extracted": knowledgeExtracted,
+		"files_skipped":             skipped,
 	}, nil
+}
+
+// ingestExtensions are the document formats docs_ingest reads.
+var ingestExtensions = map[string]bool{".md": true, ".markdown": true, ".txt": true, ".rst": true, ".docx": true, ".pdf": true, ".yaml": true, ".yml": true, ".json": true}
+
+const maxIngestFiles = 500
+
+// collectIngestFiles lists the documents in dir (and, if recursive, its
+// subfolders), confined to dir: symlinks that lead outside are skipped.
+func collectIngestFiles(dir string, recursive bool) []string {
+	var files []string
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || len(files) >= maxIngestFiles {
+			return filepath.SkipDir
+		}
+		if d.IsDir() {
+			if path == dir {
+				return nil
+			}
+			name := d.Name()
+			if !recursive || strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !ingestExtensions[strings.ToLower(filepath.Ext(path))] {
+			return nil
+		}
+		if safe, ok := confinePath(dir, path); ok {
+			files = append(files, safe)
+		}
+		return nil
+	})
+	sort.Strings(files)
+	return files
+}
+
+// parseDocumentClaims reads any supported format: Markdown directly, and
+// PDF, DOCX, TXT and RST through knowledge.NormalizeDocument.
+func parseDocumentClaims(path string, tenantID uuid.UUID, ws string) ([]knowledge.ClaimIR, error) {
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == ".md" || ext == ".markdown" {
+		return markdown.ParseADR(path, tenantID, ws)
+	}
+	text, err := knowledge.NormalizeDocument(path)
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.CreateTemp("", "garuda-ingest-*.md")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.WriteString(text); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	tmp.Close()
+	return markdown.ParseADRPublic(tmp.Name(), path, tenantID, ws)
 }
 
 // 10. handleDoctorDiagnose implements `garuda.doctor_diagnose`.
@@ -1654,9 +1839,13 @@ func (s *MCPServer) handleDoctorDiagnose(args map[string]interface{}) (interface
 func (s *MCPServer) handleBuildMatrixCheck(args map[string]interface{}) (interface{}, error) {
 	_, workspaceID, _ := s.resolveTenantAndWorkspace(args)
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
-	repoDir, _ := args["repo_dir"].(string)
-	if repoDir == "" {
-		repoDir = resolveMCPRepoRoot()
+	repoDir := resolveMCPRepoRoot()
+	if raw, _ := args["repo_dir"].(string); strings.TrimSpace(raw) != "" {
+		safe, ok := confineToAny(mcpAllowedRoots(), raw)
+		if !ok {
+			return nil, fmt.Errorf("repo_dir %q is outside the directories Garuda may read; add its parent to GARUDA_MCP_ALLOWED_ROOTS", sanitizeMCPFilePath(raw))
+		}
+		repoDir = safe
 	}
 
 	buildCtx := analyzer.ResolveBuildContext(repoDir, "go", wsName, nil)
@@ -1747,7 +1936,7 @@ func (s *MCPServer) handleHygieneReport(args map[string]interface{}) (interface{
 			continue
 		}
 		cleanFile := sanitizeMCPFilePath(f.File)
-		if !includeFixtures && (IsFixturePath(cleanFile) || IsThirdPartyValidationPath(cleanFile)) {
+		if !includeFixtures && (IsFixturePath(cleanFile) || IsThirdPartyValidationPath(cleanFile) || hygiene.IsTestSource(cleanFile, f.Package)) {
 			continue
 		}
 		line := f.LineStart
@@ -1781,7 +1970,7 @@ func (s *MCPServer) handleHygieneReport(args map[string]interface{}) (interface{
 		// Filter out third-party/corpus packages from duplicate package lists (B-18)
 		filteredPkgs := make([]string, 0, len(f.Packages))
 		for _, pk := range f.Packages {
-			if !includeFixtures && (IsFixturePath(pk) || IsThirdPartyValidationPath(pk)) {
+			if !includeFixtures && (IsFixturePath(pk) || IsThirdPartyValidationPath(pk) || hygiene.IsTestSource("", pk)) {
 				continue
 			}
 			filteredPkgs = append(filteredPkgs, pk)
@@ -1857,7 +2046,10 @@ func (s *MCPServer) handleResetAuditState(args map[string]interface{}) (interfac
 		return ReadOnlyRejection("garuda.reset_audit_state"), nil
 	}
 	ctx := context.Background()
-	tenantID, workspaceID, _ := s.resolveTenantAndWorkspace(args)
+	tenantID, workspaceID, err := s.resolveTenantAndWorkspace(args)
+	if err != nil {
+		return nil, err
+	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
 	repoRoot := resolveMCPRepoRoot()
 
@@ -1932,7 +2124,7 @@ func (s *MCPServer) handleResetAuditState(args map[string]interface{}) (interfac
 		}
 	}
 	if !strings.EqualFold(wsName, "default") && wsName != "" {
-		isoDir := filepath.Join(os.TempDir(), "garuda-workspaces", wsName)
+		isoDir := isolatedWorkspaceDir(wsName)
 		if _, err := os.Stat(isoDir); err == nil {
 			_ = os.RemoveAll(isoDir)
 			removedFiles = append(removedFiles, isoDir)
@@ -1959,7 +2151,10 @@ func (s *MCPServer) handleCreateWorkspace(args map[string]interface{}) (interfac
 		return ReadOnlyRejection("garuda.create_workspace"), nil
 	}
 	ctx := context.Background()
-	tenantID, _ := s.resolveTenant(args)
+	tenantID, err := s.resolveTenant(args)
+	if err != nil {
+		return nil, err
+	}
 	if tenantID == uuid.Nil {
 		tenantID = defaultTenantID
 	}
@@ -1997,7 +2192,10 @@ func (s *MCPServer) handleCreateWorkspace(args map[string]interface{}) (interfac
 // 15. handleVerifyReceipt implements `garuda.verify_receipt`.
 func (s *MCPServer) handleVerifyReceipt(args map[string]interface{}) (interface{}, error) {
 	ctx := context.Background()
-	tenantID, workspaceID, _ := s.resolveTenantAndWorkspace(args)
+	tenantID, workspaceID, err := s.resolveTenantAndWorkspace(args)
+	if err != nil {
+		return nil, err
+	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
 
 	expectedReceipt, _ := args["receipt_hash"].(string)
@@ -2006,9 +2204,11 @@ func (s *MCPServer) handleVerifyReceipt(args map[string]interface{}) (interface{
 	snapshot := ComputeSnapshotReceipt(ctx, s.safePool(), tenantID, workspaceID, wsName)
 	recomputedHash, _ := snapshot["receipt_hash"].(string)
 
-	valid := true
-	reason := "Receipt hash verified deterministically against active build context, commit SHA, and graph fingerprint."
-	if expectedReceipt != "" && !strings.EqualFold(expectedReceipt, recomputedHash) && !strings.HasPrefix(recomputedHash, expectedReceipt) {
+	valid := snapshot["policy_set_version"] != "unavailable"
+	reason := "Receipt binds the tenant, workspace, build and current effective policy set."
+	if !valid {
+		reason = "effective policy set unavailable"
+	} else if expectedReceipt != "" && !strings.EqualFold(expectedReceipt, recomputedHash) {
 		valid = false
 		reason = fmt.Sprintf("supplied receipt_hash %q does not match recomputed receipt_hash %q", expectedReceipt, recomputedHash)
 	}
@@ -2166,6 +2366,18 @@ func (s *MCPServer) handleSymbolTestCoverage(args map[string]interface{}) (inter
 	}
 
 	items := make([]covItem, 0)
+	// Test code may not be indexed at all (the Go analyzer skips *_test.go).
+	// Then no symbol can show a test caller, and "UNCOVERED" would be a
+	// claim the graph cannot support.
+	testsIndexed := false
+	if s.store != nil && s.safePool() != nil && workspaceID != uuid.Nil {
+		_ = s.safePool().QueryRow(ctx, `
+			SELECT EXISTS(SELECT 1 FROM entities t WHERE t.workspace_id = $1 AND t.kind IN ('function', 'method')
+			  AND (COALESCE(t.file_path, '') ~* '(_test\.go|_test\.py|\.(test|spec)\.[cm]?[jt]sx?)$'
+			       OR COALESCE(t.file_path, '') ~* '(^|/)(tests|__tests__)/.*\.(py|[cm]?[jt]sx?)$'
+			       OR COALESCE(t.file_path, '') ~* '(^|/)test_[^/]*\.py$'))
+		`, workspaceID).Scan(&testsIndexed)
+	}
 	if s.store != nil && s.safePool() != nil && workspaceID != uuid.Nil {
 		q := `
 			SELECT e.id::text, e.name, COALESCE(e.package, ''), COALESCE(e.file_path, ''), COALESCE(e.line_start, 0), COALESCE(e.is_exported, false)
@@ -2202,18 +2414,24 @@ func (s *MCPServer) handleSymbolTestCoverage(args map[string]interface{}) (inter
 							tests = append(tests, fmt.Sprintf("%s (%s:%d)", inE.From, inE.File, inE.Line))
 						}
 					}
+					// Runtime evidence for this symbol only. Counting every
+					// verification in the workspace marked all symbols observed.
 					var rtCount int
 					_ = s.safePool().QueryRow(ctx, `
-						SELECT COUNT(*)::int FROM claim_verifications WHERE workspace_id = $1 AND status = 'SUPPORTED'
-					`, workspaceID).Scan(&rtCount)
-					rtObs := rtCount > 0 || len(tests) > 0
+						SELECT COUNT(*)::int FROM claim_verifications
+						WHERE workspace_id = $1 AND status = 'SUPPORTED' AND source_entity_id::text = $2
+					`, workspaceID, eid).Scan(&rtCount)
+					rtObs := rtCount > 0
 					status := "UNCOVERED"
-					if len(tests) > 0 && rtObs {
+					switch {
+					case len(tests) > 0 && rtObs:
 						status = "COVERED_STATIC_AND_RUNTIME"
-					} else if len(tests) > 0 {
+					case len(tests) > 0:
 						status = "COVERED_BY_UNIT_TEST"
-					} else if rtObs {
+					case rtObs:
 						status = "COVERED_BY_RUNTIME_TRACE"
+					case !testsIndexed:
+						status = "NOT_MEASURED"
 					}
 					items = append(items, covItem{
 						Symbol:          ename,
@@ -2231,15 +2449,20 @@ func (s *MCPServer) handleSymbolTestCoverage(args map[string]interface{}) (inter
 		}
 	}
 
-	return map[string]interface{}{
-		"workspace":    wsName,
-		"tenant_id":    tenantID.String(),
-		"workspace_id": workspaceID.String(),
-		"symbol":       target,
-		"package":      pkgFilter,
-		"count":        len(items),
-		"results":      items,
-	}, nil
+	resp := map[string]interface{}{
+		"workspace":     wsName,
+		"tenant_id":     tenantID.String(),
+		"workspace_id":  workspaceID.String(),
+		"symbol":        target,
+		"package":       pkgFilter,
+		"count":         len(items),
+		"results":       items,
+		"tests_indexed": testsIndexed,
+	}
+	if !testsIndexed {
+		resp["note"] = "No test code is indexed for this workspace (Go *_test.go files are not analyzed), so test coverage is NOT_MEASURED rather than absent."
+	}
+	return resp, nil
 }
 
 // 19. handleAuditExport implements `garuda.audit_export`.
@@ -2505,7 +2728,7 @@ func (s *MCPServer) handleVerifyClaim(args map[string]interface{}) (interface{},
 
 	if fromSym != "" && toSym != "" && s.store != nil && s.safePool() != nil && workspaceID != uuid.Nil {
 		var exists bool
-		_ = s.safePool().QueryRow(ctx, `
+		qErr := s.safePool().QueryRow(ctx, `
 			SELECT EXISTS(
 				SELECT 1 FROM claims c
 				JOIN entities e1 ON e1.id = c.from_entity_id
@@ -2516,6 +2739,10 @@ func (s *MCPServer) handleVerifyClaim(args map[string]interface{}) (interface{},
 				  AND ($4 = '' OR UPPER(c.claim_type) = UPPER($4))
 			`+ExcludeFixturesSQL("e1.file_path", false)+`)
 		`, workspaceID, fromSym, toSym, predStr).Scan(&exists)
+		if qErr != nil {
+			// A failed lookup is not evidence that the edge is absent.
+			return nil, fmt.Errorf("verify_claim lookup failed: %w", qErr)
+		}
 		st := "NOT_IN_GRAPH"
 		if exists {
 			st = "SUPPORTED"

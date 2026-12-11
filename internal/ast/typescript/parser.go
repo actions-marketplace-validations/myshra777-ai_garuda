@@ -63,6 +63,28 @@ func (p *Parser) Parse(ctx context.Context, src []byte, path, moduleName string)
 			imp := extractImport(n, parsed)
 			m.Imports = append(m.Imports, imp)
 			return false
+		case "assignment_expression":
+			if parent := n.Parent(); parent != nil && parent.Type() == "expression_statement" {
+				if gp := parent.Parent(); gp != nil && gp.Type() == "program" {
+					leftNode := treesitter.ChildByField(n, "left")
+					rightNode := treesitter.ChildByField(n, "right")
+					if leftNode != nil && rightNode != nil {
+						leftText := strings.TrimSpace(parsed.NodeText(leftNode))
+						var exportName string
+						if strings.HasPrefix(leftText, "module.exports.") {
+							exportName = strings.TrimPrefix(leftText, "module.exports.")
+						} else if strings.HasPrefix(leftText, "exports.") {
+							exportName = strings.TrimPrefix(leftText, "exports.")
+						}
+						if exportName != "" && !strings.Contains(exportName, ".") {
+							if fn, ok := extractFunctionFromValue(exportName, rightNode, n, parsed, true); ok {
+								m.Functions = append(m.Functions, fn)
+								return false
+							}
+						}
+					}
+				}
+			}
 		}
 		return true
 	})
@@ -99,6 +121,7 @@ func (p *Parser) Parse(ctx context.Context, src []byte, path, moduleName string)
 		return true
 	})
 
+	extractCJSAndDynamic(src, m)
 	return m, nil
 }
 
@@ -333,6 +356,13 @@ func extractImport(n *sitter.Node, f *treesitter.ParsedFile) Import {
 	if src := treesitter.ChildByField(n, "source"); src != nil {
 		imp.Source = strings.Trim(f.NodeText(src), `"'`)
 	}
+	rawStmt := strings.TrimSpace(f.NodeText(n))
+	if strings.HasPrefix(rawStmt, "import type ") || strings.HasPrefix(rawStmt, "import\ttype ") ||
+		strings.HasPrefix(rawStmt, "export type ") || strings.HasPrefix(rawStmt, "export\ttype ") {
+		imp.IsTypeOnly = true
+	}
+	totalNamed := 0
+	typeNamed := 0
 	if clause := treesitter.FindChildByType(n, "import_clause"); clause != nil {
 		for i := 0; i < int(clause.NamedChildCount()); i++ {
 			c := clause.NamedChild(i)
@@ -366,6 +396,10 @@ func extractImport(n *sitter.Node, f *treesitter.ParsedFile) Import {
 					if spec == nil {
 						continue
 					}
+					totalNamed++
+					if strings.HasPrefix(strings.TrimSpace(f.NodeText(spec)), "type ") {
+						typeNamed++
+					}
 					nameNode := treesitter.ChildByField(spec, "name")
 					aliasNode := treesitter.ChildByField(spec, "alias")
 					if nameNode != nil {
@@ -383,8 +417,65 @@ func extractImport(n *sitter.Node, f *treesitter.ParsedFile) Import {
 				}
 			}
 		}
+	} else if expClause := treesitter.FindChildByType(n, "export_clause"); expClause != nil {
+		for j := 0; j < int(expClause.NamedChildCount()); j++ {
+			spec := expClause.NamedChild(j)
+			if spec == nil {
+				continue
+			}
+			totalNamed++
+			if strings.HasPrefix(strings.TrimSpace(f.NodeText(spec)), "type ") {
+				typeNamed++
+			}
+			nameNode := treesitter.ChildByField(spec, "name")
+			aliasNode := treesitter.ChildByField(spec, "alias")
+			if nameNode != nil {
+				orig := strings.TrimSpace(f.NodeText(nameNode))
+				imp.Names = append(imp.Names, orig)
+				if aliasNode != nil {
+					al := strings.TrimSpace(f.NodeText(aliasNode))
+					if al != "" {
+						imp.NameAliases[al] = orig
+					}
+				} else {
+					imp.NameAliases[orig] = orig
+				}
+			}
+		}
+	}
+	if !imp.IsTypeOnly && totalNamed > 0 && typeNamed == totalNamed && imp.Default == "" && imp.Namespace == "" {
+		imp.IsTypeOnly = true
 	}
 	return imp
+}
+
+func extractFunctionFromValue(name string, valueNode, spanNode *sitter.Node, f *treesitter.ParsedFile, exported bool) (Function, bool) {
+	if name == "" || valueNode == nil {
+		return Function{}, false
+	}
+	vType := valueNode.Type()
+	if vType != "arrow_function" && vType != "function" && vType != "function_expression" {
+		return Function{}, false
+	}
+	localTypes := make(map[string]string)
+	fn := Function{
+		Name:       name,
+		IsArrow:    vType == "arrow_function",
+		IsAsync:    hasChildOfType(valueNode, "async"),
+		IsExported: exported,
+		LineStart:  treesitter.NodeLine(spanNode),
+		LineEnd:    treesitter.NodeEndLine(spanNode),
+		LocalTypes: localTypes,
+	}
+	if params := treesitter.ChildByField(valueNode, "parameters"); params != nil {
+		fn.Params = extractParamNames(params, f)
+		extractParamTypes(params, f, fn.LocalTypes)
+	}
+	if rt := treesitter.ChildByField(valueNode, "return_type"); rt != nil {
+		fn.ReturnType = UnwrapTSTypeAnnotation(f.NodeText(rt))
+	}
+	fn.Calls, fn.CallSites = extractCallTargets(valueNode, f, fn.LocalTypes)
+	return fn, true
 }
 
 func extractExportedArrow(n *sitter.Node, f *treesitter.ParsedFile, m *Module) {
@@ -398,24 +489,7 @@ func extractExportedArrow(n *sitter.Node, f *treesitter.ParsedFile, m *Module) {
 		if nameNode == nil || valueNode == nil {
 			continue
 		}
-		if valueNode.Type() == "arrow_function" || valueNode.Type() == "function" {
-			localTypes := make(map[string]string)
-			fn := Function{
-				Name:       f.NodeText(nameNode),
-				IsArrow:    valueNode.Type() == "arrow_function",
-				IsExported: true,
-				LineStart:  treesitter.NodeLine(decl),
-				LineEnd:    treesitter.NodeEndLine(decl),
-				LocalTypes: localTypes,
-			}
-			if params := treesitter.ChildByField(valueNode, "parameters"); params != nil {
-				fn.Params = extractParamNames(params, f)
-				extractParamTypes(params, f, fn.LocalTypes)
-			}
-			if rt := treesitter.ChildByField(valueNode, "return_type"); rt != nil {
-				fn.ReturnType = UnwrapTSTypeAnnotation(f.NodeText(rt))
-			}
-			fn.Calls, fn.CallSites = extractCallTargets(valueNode, f, fn.LocalTypes)
+		if fn, ok := extractFunctionFromValue(f.NodeText(nameNode), valueNode, decl, f, true); ok {
 			m.Functions = append(m.Functions, fn)
 		}
 	}

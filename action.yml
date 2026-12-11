@@ -22,6 +22,14 @@ inputs:
     description: "Exit with code 2 when net-new BLOCK violations, ADR contradictions, or guard errors occur"
     required: false
     default: "true"
+  fail-on-review:
+    description: "Also fail when the outcome is REVIEW (for example, when part of the change could not be analysed)"
+    required: false
+    default: "false"
+  coverage-gate:
+    description: "How evidence coverage affects the outcome: standard (unanalysed changed code needs review), strict (any gap needs review; INCONCLUSIVE blocks) or report (never changes the outcome)"
+    required: false
+    default: "standard"
   matrix:
     description: "Verify 4-profile cross-platform build matrix (linux/darwin/windows, cgo=0/1)"
     required: false
@@ -30,11 +38,38 @@ inputs:
     description: "PostgreSQL connection URI (if omitted, uses DATABASE_URL env or auto-starts local runner PostgreSQL)"
     required: false
     default: ""
+  services:
+    description: "Optional path to services.yaml catalog (auto-discovers .garuda/services.yaml or services.yaml if omitted)"
+    required: false
+    default: ""
+  post-pr-comment:
+    description: "Post or update an idempotent Garuda PR Change Brief comment on pull requests (requires pull-requests: write)"
+    required: false
+    default: "false"
+  contract-scan:
+    description: "Run P5 Contract Intelligence (garuda contract scan .) to detect contractual holes, undocumented endpoints, and ghost dependencies"
+    required: false
+    default: "false"
+  fail-on-contract-mismatch:
+    description: "Fail the workflow if contract-scan finds any mismatch"
+    required: false
+    default: "false"
+  otel-trace:
+    description: "Optional path to an OpenTelemetry OTLP/JSON trace file to run P7 static/runtime reconciliation (garuda runtime reconcile)"
+    required: false
+    default: ""
+  fail-on-runtime-contradiction:
+    description: "Fail the workflow if P7 runtime reconciliation detects a runtime contradiction"
+    required: false
+    default: "false"
 
 outputs:
   verdict:
-    description: "Governance gate outcome (ALLOW, WARN, REVIEW, or BLOCK)"
+    description: "Effective gate outcome after evidence coverage (ALLOW, WARN, REVIEW, or BLOCK)"
     value: ${{ steps.garuda_gate.outputs.verdict }}
+  coverage:
+    description: "Evidence coverage of the change (COMPLETE, PARTIAL or INCONCLUSIVE)"
+    value: ${{ steps.garuda_gate.outputs.coverage }}
   receipt-hash:
     description: "Deterministic SHA-256 BuildContext & graph receipt hash"
     value: ${{ steps.garuda_gate.outputs.receipt_hash }}
@@ -109,6 +144,7 @@ runs:
         if [[ "${{ inputs.matrix }}" == "true" ]]; then
           EXTRA_FLAGS+=("--matrix")
         fi
+        EXTRA_FLAGS+=("--coverage-gate" "${{ inputs.coverage-gate }}")
 
         set +e
         "$GARUDA_BIN" talon guard . \
@@ -132,14 +168,18 @@ runs:
                 outcome = "BLOCK"
             receipt = str((d.get("build_context") or {}).get("receipt_hash") or "").strip()
             repro = str(d.get("reproduce_command") or "").strip()
-            print(f"{outcome}\t{receipt}\t{repro}")
+            cov = d.get("evidence_coverage") or {}
+            coverage = str(cov.get("verdict") or "UNKNOWN").strip().upper()
+            gaps = "; ".join(str(g) for g in (cov.get("gaps") or []))[:500]
+            policy = str(d.get("policy_outcome") or outcome).strip().upper()
+            print(f"{outcome}\t{receipt}\t{repro}\t{coverage}\t{policy}\t{gaps}")
         except Exception:
-            print("BLOCK\t\t")
+            print("BLOCK\t\t\tUNKNOWN\tBLOCK\t")
             sys.exit(1)
         PYEOF
         ) && PARSE_EXIT=0 || PARSE_EXIT=$?
 
-        IFS=$'\t' read -r VERDICT RECEIPT REPRO <<< "${PARSE_OUT:-BLOCK		}"
+        IFS=$'\t' read -r VERDICT RECEIPT REPRO COVERAGE POLICY_OUTCOME GAPS <<< "${PARSE_OUT:-BLOCK		}"
         [[ -z "${VERDICT:-}" ]] && VERDICT="BLOCK"
 
         # If the guard binary exited non-zero and did not explicitly emit WARN/REVIEW, enforce BLOCK
@@ -150,10 +190,21 @@ runs:
         echo "verdict=${VERDICT}" >> "$GITHUB_OUTPUT"
         echo "receipt_hash=${RECEIPT}" >> "$GITHUB_OUTPUT"
         echo "reproduce_command=${REPRO}" >> "$GITHUB_OUTPUT"
+        echo "coverage=${COVERAGE:-UNKNOWN}" >> "$GITHUB_OUTPUT"
+
+        BRIEF_FLAGS=("--workspace" "$WORKSPACE")
+        [[ -n "$DIFF_REV" ]] && BRIEF_FLAGS+=("--diff" "$DIFF_REV")
+        [[ -n "${{ inputs.services }}" ]] && BRIEF_FLAGS+=("--services" "${{ inputs.services }}")
+        "$GARUDA_BIN" pr-brief "${BRIEF_FLAGS[@]}" > /tmp/garuda_pr_brief.md 2>/dev/null || true
+        GARUDA_VERSION="$(tr -d '[:space:]' < "${ACTION_SRC}/version.txt" 2>/dev/null || echo dev)"
 
         {
-          echo "### 🦅 Garuda Talon Architecture & Data-Logic Gate (\`v1.9.12\`)"
+          echo "### 🦅 Garuda Talon Architecture & Data-Logic Gate (\`${GARUDA_VERSION}\`)"
           echo "- **Verdict**: \`${VERDICT}\` (exit code: \`${GUARD_EXIT}\`)"
+          echo "- **Evidence coverage**: \`${COVERAGE:-UNKNOWN}\` (coverage gate: \`${{ inputs.coverage-gate }}\`)"
+          if [[ -n "${POLICY_OUTCOME:-}" && "${POLICY_OUTCOME}" != "${VERDICT}" ]]; then
+            echo "- **Raised from** \`${POLICY_OUTCOME}\` because part of the change could not be analysed: ${GAPS}"
+          fi
           echo "- **Workspace**: \`${WORKSPACE}\` · **Diff Scope**: \`${DIFF_REV}\`"
           echo "- **Receipt Hash**: \`${RECEIPT:-unanchored}\`"
           echo "- **Reproduce Locally**: \`${REPRO:-garuda talon guard . --workspace ${WORKSPACE} --diff ${DIFF_REV}}\`"
@@ -165,6 +216,10 @@ runs:
             cat /tmp/garuda_verdict.err
             echo "\`\`\`"
             echo "</details>"
+          fi
+          if [[ -s /tmp/garuda_pr_brief.md ]]; then
+            echo ""
+            cat /tmp/garuda_pr_brief.md
           fi
         } >> "$GITHUB_STEP_SUMMARY"
 
@@ -178,3 +233,63 @@ runs:
           echo "::error::Garuda Talon gate failed closed with verdict=${VERDICT} (exit=${GUARD_EXIT})." >&2
           exit "${GUARD_EXIT:-2}"
         fi
+        if [[ "${{ inputs.fail-on-review }}" == "true" && "$VERDICT" == "REVIEW" ]]; then
+          echo "::error::Garuda Talon gate needs review: verdict=REVIEW, coverage=${COVERAGE:-UNKNOWN}." >&2
+          exit 2
+        fi
+
+    - name: Post or Update Garuda PR Change Brief Comment
+      if: inputs.post-pr-comment == 'true' && github.event_name == 'pull_request'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const fs = require('fs');
+          if (!fs.existsSync('/tmp/garuda_pr_brief.md')) return;
+          const brief = fs.readFileSync('/tmp/garuda_pr_brief.md', 'utf8').trim();
+          if (!brief) return;
+          const marker = '<!-- garuda-pr-brief -->';
+          const body = marker + '\n' + brief;
+          const { data: comments } = await github.rest.issues.listComments({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            issue_number: context.issue.number,
+            per_page: 100
+          });
+          const existing = comments.find(c => c.body && c.body.includes(marker));
+          if (existing) {
+            await github.rest.issues.updateComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              comment_id: existing.id,
+              body
+            });
+          } else {
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body
+            });
+          }
+
+    - name: Run P5 Contract Intelligence Gate (Optional)
+      if: inputs.contract-scan == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        ARGS=(contract scan .)
+        if [ "${{ inputs.fail-on-contract-mismatch }}" = "true" ]; then
+          ARGS+=(--fail-on-mismatch)
+        fi
+        garuda "${ARGS[@]}"
+
+    - name: Run P7 Live Runtime OTel Reconciliation Gate (Optional)
+      if: inputs.otel-trace != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        ARGS=(runtime reconcile --otel "${{ inputs.otel-trace }}" --workspace "${{ inputs.workspace }}")
+        if [ "${{ inputs.fail-on-runtime-contradiction }}" = "true" ]; then
+          ARGS+=(--fail-on-contradiction)
+        fi
+        garuda "${ARGS[@]}"

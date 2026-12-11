@@ -51,7 +51,7 @@ func callToolJSON(t *testing.T, srv *MCPServer, name string, args map[string]int
 	return resp, parsed
 }
 
-func TestAll54RegisteredTools_PositiveAndNegativeBehavior(t *testing.T) {
+func TestAll60RegisteredTools_PositiveAndNegativeBehavior(t *testing.T) {
 	_ = os.Unsetenv("GARUDA_MCP_READ_ONLY")
 	_ = os.Unsetenv("GARUDA_MCP_APPROVER")
 
@@ -86,7 +86,7 @@ func TestAll54RegisteredTools_PositiveAndNegativeBehavior(t *testing.T) {
 		{"garuda.inspect", map[string]interface{}{"name": "Engine", "workspace": "default"}, "status", map[string]interface{}{"entity_id": "bad-uuid"}, "not_found_or_false"},
 		{"garuda.subclasses", map[string]interface{}{"workspace": "default"}, "results", map[string]interface{}{"name": "NonExistentSymbolXYZ"}, "not_found_or_false"},
 		{"garuda.implementers", map[string]interface{}{"workspace": "default"}, "results", map[string]interface{}{"name": "NonExistentInterfaceXYZ"}, "not_found_or_false"},
-		{"garuda.neighbors", map[string]interface{}{"name": "Engine", "workspace": "default"}, "neighbors", map[string]interface{}{"name": "NonExistentNeighborXYZ"}, "not_found_or_false"},
+		{"garuda.neighbors", map[string]interface{}{"name": "Engine", "workspace": "default"}, "results", map[string]interface{}{"name": "NonExistentNeighborXYZ"}, "not_found_or_false"},
 		{"garuda.find_entity", map[string]interface{}{"name": "Engine", "workspace": "default"}, "results", map[string]interface{}{"tenant_id": "bad-uuid"}, "error"},
 
 		// 21-23: Multi-Agent Tasks, Handoffs & Checkpoints
@@ -117,7 +117,7 @@ func TestAll54RegisteredTools_PositiveAndNegativeBehavior(t *testing.T) {
 		{"garuda.hygiene_report", map[string]interface{}{"workspace": "default"}, "workspace", map[string]interface{}{"tenant_id": "bad-uuid"}, "error"},
 		{"garuda.reset_audit_state", map[string]interface{}{"workspace": "audit-sandbox"}, "status", map[string]interface{}{"workspace": "audit-sandbox"}, "readonly"},
 
-		// 41-54: New Workspace, Receipt, Snapshot Diff, Coverage, Claim Verification & Preflight Tools
+		// 41-60: New Workspace, Receipt, Snapshot Diff, Coverage, Claim Verification & Preflight Tools
 		{"garuda.create_workspace", map[string]interface{}{"workspace": "audit-sandbox"}, "workspace_id", map[string]interface{}{"workspace": "audit-sandbox"}, "readonly"},
 		{"garuda.verify_receipt", map[string]interface{}{"workspace": "default"}, "valid", map[string]interface{}{"workspace": "default", "receipt_hash": "deadbeef00000000"}, "not_found_or_false"},
 		{"garuda.diff_snapshots", map[string]interface{}{"workspace": "default"}, "current_head_snapshot", map[string]interface{}{"tenant_id": "bad-uuid"}, "error"},
@@ -132,6 +132,12 @@ func TestAll54RegisteredTools_PositiveAndNegativeBehavior(t *testing.T) {
 		{"garuda.test_coverage", map[string]interface{}{"workspace": "default", "symbol": "Engine"}, "results", map[string]interface{}{"tenant_id": "bad-uuid"}, "error"},
 		{"garuda.audit_export", map[string]interface{}{"workspace": "default", "format": "csv"}, "csv_content", map[string]interface{}{"tenant_id": "bad-uuid"}, "error"},
 		{"garuda.preflight_bundle", map[string]interface{}{"workspace": "default", "target": "Engine"}, "snapshot_id", map[string]interface{}{"tenant_id": "bad-uuid"}, "error"},
+		{"garuda.change_history", map[string]interface{}{"workspace": "default", "limit": float64(5)}, "status", map[string]interface{}{"workspace": "default", "repo_dir": "/etc"}, "rejected_field"},
+		{"garuda.onboarding_brief", map[string]interface{}{"workspace": "default"}, "markdown", map[string]interface{}{"tenant_id": "bad-uuid"}, "error"},
+		{"garuda.draft_adr", map[string]interface{}{"workspace": "default", "title": "Isolate Payment Store"}, "policy_yaml", map[string]interface{}{"workspace": "default"}, "error"},
+		{"garuda.pr_brief", map[string]interface{}{"workspace": "default", "symbol": "Engine"}, "markdown", map[string]interface{}{"workspace": "default", "repo_dir": "/etc"}, "rejected_field"},
+		{"garuda.contract_audit", map[string]interface{}{"workspace": "default"}, "markdown", map[string]interface{}{"workspace": "default", "repo_dir": "/etc"}, "rejected_field"},
+		{"garuda.runtime_reconcile", map[string]interface{}{"workspace": "default"}, "markdown", map[string]interface{}{"workspace": "default", "repo_dir": "/etc"}, "rejected_field"},
 	}
 
 	srv := &MCPServer{clientName: "behavioral-test-suite"}
@@ -201,7 +207,7 @@ func TestAll54RegisteredTools_PositiveAndNegativeBehavior(t *testing.T) {
 	for _, toolDef := range allTools {
 		tName, _ := toolDef["name"].(string)
 		if !covered[tName] {
-			t.Errorf("registered tool %q is missing from TestAll54RegisteredTools_PositiveAndNegativeBehavior", tName)
+			t.Errorf("registered tool %q is missing from TestAll60RegisteredTools_PositiveAndNegativeBehavior", tName)
 		}
 	}
 }

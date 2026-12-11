@@ -39,6 +39,7 @@ var (
 	analyzeCGOFlag        bool
 	analyzeCGOExplicit    bool
 	analyzeCommitOverride string
+	analyzeNoCacheFlag    bool
 )
 
 var analyzeCmd = &cobra.Command{
@@ -78,6 +79,7 @@ func init() {
 	analyzeCmd.Flags().StringVar(&analyzeTagsFlag, "tags", "", "Comma-separated build tags / environment markers (e.g. integration,purego)")
 	analyzeCmd.Flags().StringVar(&analyzeTargetFlag, "target", "", "Target platform in os/arch format (e.g. linux/amd64, darwin/arm64, windows/amd64)")
 	analyzeCmd.Flags().BoolVar(&analyzeCGOFlag, "cgo", false, "Enable CGO when evaluating Go //go:build cgo constraints")
+	analyzeCmd.Flags().BoolVar(&analyzeNoCacheFlag, "no-cache", false, "Disable persistent AST/governance disk cache for cold analysis")
 
 	diffCmd.Flags().BoolVar(&jsonOutputFlag, "json", false, "Output diff in JSON format")
 	diffCmd.Flags().StringVarP(&outputFileFlag, "output", "o", "", "Write diff to file")
@@ -87,8 +89,209 @@ func init() {
 	rootCmd.AddCommand(diffCmd)
 }
 
-// sharedAnalysisCache keeps an in-process package AST cache across incremental runs.
-var sharedAnalysisCache = analyzer.NewMemoryPackageCache()
+// sharedMemAnalysisCache keeps an in-process package AST cache across incremental runs.
+var sharedMemAnalysisCache = analyzer.NewMemoryPackageCache()
+
+func newAnalysisCache() analyzer.PackageCache {
+	if analyzeNoCacheFlag || analyzer.CacheDisabled() {
+		return nil
+	}
+	diskCache := analyzer.NewDiskPackageCache(analyzer.DefaultDiskCacheDir("pkg_ast_v1"))
+	if diskCache == nil {
+		return sharedMemAnalysisCache
+	}
+	return analyzer.NewLayeredPackageCache(sharedMemAnalysisCache, diskCache)
+}
+
+func resolveAnalyzeRepoURL(path, absPath string) string {
+	repoURL := repoFlag
+	if repoURL == "" {
+		cmd := exec.Command("git", "-C", path, "remote", "get-url", "origin")
+		if out, err := cmd.Output(); err == nil {
+			repoURL = strings.TrimSpace(string(out))
+		}
+		if repoURL == "" {
+			repoURL = "file://" + absPath
+		}
+	}
+	return sanitizeGitURL(repoURL)
+}
+
+type incrementalSyncPlan struct {
+	noOp            bool
+	forceFullSync   bool
+	changedAndAdded []string
+	deletedFiles    []string
+	dbDependents    []string
+	previouslyDirty []string
+	headSHA         string
+	prevCommit      string
+}
+
+func planIncrementalSync(path, absPath string) *incrementalSyncPlan {
+	plan := &incrementalSyncPlan{}
+	var explicit []string
+	if analyzeFilesFlag != "" {
+		for _, f := range strings.Split(analyzeFilesFlag, ",") {
+			if trimmed := strings.TrimSpace(f); trimmed != "" {
+				explicit = append(explicit, trimmed)
+			}
+		}
+	}
+
+	_, wtDeltas, _ := diff.CollectGitDeltas(absPath, false, "", explicit)
+	if out, err := exec.Command("git", "-C", path, "rev-parse", "HEAD").Output(); err == nil {
+		plan.headSHA = strings.TrimSpace(string(out))
+	}
+
+	dbURL := getDBURL()
+	st, dbErr := store.NewPostgresStore(dbURL)
+	if dbErr != nil {
+		// No DB available: preserve legacy fast-exit behavior on empty explicit/wt deltas.
+		if !diff.HasSourceFileDeltas(wtDeltas) && len(explicit) == 0 {
+			plan.noOp = true
+			return plan
+		}
+		plan.forceFullSync = true
+		return plan
+	}
+	defer st.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	tenantIDStr := getTenantIDString()
+	tenantUUID, err := uuid.Parse(tenantIDStr)
+	if err != nil {
+		plan.forceFullSync = true
+		return plan
+	}
+	wsHint := workspaceFlag
+	if wsHint == "" {
+		wsHint = getWorkspaceName()
+	}
+	tenantUUID = store.ResolveTenantForWorkspace(ctx, st.Pool(), tenantUUID, strings.TrimSpace(os.Getenv("GARUDA_TENANT_ID")) != "", wsHint)
+	wsRecord, wsErr := st.GetWorkspaceByName(ctx, tenantUUID.String(), wsHint)
+	if wsErr != nil || wsRecord == nil {
+		plan.forceFullSync = true
+		return plan
+	}
+	repoURL := resolveAnalyzeRepoURL(path, absPath)
+	repoRecord, repoErr := st.GetRepositoryByURL(ctx, wsRecord.ID, repoURL)
+	if repoErr != nil || repoRecord == nil {
+		plan.forceFullSync = true
+		return plan
+	}
+	existingCount, _, cErr := st.GetRepoGraphCounts(ctx, wsRecord.ID, repoRecord.ID)
+	if cErr != nil || existingCount == 0 {
+		plan.forceFullSync = true
+		return plan
+	}
+	if repoRecord.CurrentCommit != nil {
+		plan.prevCommit = strings.TrimSpace(*repoRecord.CurrentCommit)
+	}
+
+	// Query files written under a previous -dirty commit so cleanups/reverts
+	// after an uncommitted edit still refresh those files even when wt is clean.
+	if strings.HasSuffix(plan.prevCommit, "-dirty") {
+		rows, qErr := st.Pool().Query(ctx, `
+			SELECT DISTINCT file_path FROM entities
+			 WHERE workspace_id = $1 AND repository_id = $2 AND commit_sha = $3 AND file_path <> ''
+		`, wsRecord.ID, repoRecord.ID, plan.prevCommit)
+		if qErr == nil {
+			for rows.Next() {
+				var fp string
+				if rows.Scan(&fp) == nil && fp != "" {
+					plan.previouslyDirty = append(plan.previouslyDirty, fp)
+				}
+			}
+			rows.Close()
+		}
+	}
+
+	allDeltas := make([]diff.FileDelta, 0, len(wtDeltas))
+	allDeltas = append(allDeltas, wtDeltas...)
+
+	commitRangeFailed := false
+	if plan.prevCommit != "" && !strings.HasSuffix(plan.prevCommit, "-dirty") && plan.headSHA != "" && plan.prevCommit != plan.headSHA && len(explicit) == 0 {
+		_, cDeltas, cErr := diff.CollectGitDeltas(absPath, false, plan.prevCommit+"..HEAD", nil)
+		if cErr != nil {
+			commitRangeFailed = true
+		} else {
+			allDeltas = append(allDeltas, cDeltas...)
+		}
+	} else if strings.HasSuffix(plan.prevCommit, "-dirty") && plan.headSHA != "" && !strings.HasPrefix(plan.headSHA, strings.TrimSuffix(plan.prevCommit, "-dirty")) && len(explicit) == 0 {
+		// HEAD advanced since the last dirty snapshot; we cannot rely on base commit SHA equality.
+		commitRangeFailed = true
+	}
+
+	if !diff.HasSourceFileDeltas(allDeltas) && len(explicit) == 0 && len(plan.previouslyDirty) == 0 && !commitRangeFailed && !diff.HasConfigOrDependencyDeltas(allDeltas) {
+		if plan.prevCommit == "" || plan.prevCommit == plan.headSHA || strings.HasPrefix(plan.headSHA, strings.TrimSuffix(plan.prevCommit, "-dirty")) {
+			if !diff.HasSourceFileDeltas(wtDeltas) && (len(wtDeltas) == 0 || !diff.HasConfigOrDependencyDeltas(wtDeltas)) {
+				plan.noOp = true
+				return plan
+			}
+		}
+	}
+
+	if commitRangeFailed || diff.HasConfigOrDependencyDeltas(allDeltas) {
+		plan.forceFullSync = true
+	}
+
+	changedSet := make(map[string]bool)
+	deletedSet := make(map[string]bool)
+	for _, d := range allDeltas {
+		if d.OldFilePath != "" && d.OldFilePath != d.FilePath {
+			deletedSet[d.OldFilePath] = true
+		}
+		if d.Status == "D" {
+			deletedSet[d.FilePath] = true
+			delete(changedSet, d.FilePath)
+		} else if d.FilePath != "" {
+			changedSet[d.FilePath] = true
+			delete(deletedSet, d.FilePath)
+		}
+	}
+	for _, fp := range plan.previouslyDirty {
+		relFP := fp
+		if filepath.IsAbs(relFP) {
+			if r, rErr := filepath.Rel(absPath, relFP); rErr == nil && !strings.HasPrefix(r, "..") && r != "." {
+				relFP = r
+			}
+		}
+		relFP = strings.TrimPrefix(filepath.ToSlash(filepath.Clean(relFP)), "./")
+		if relFP == "" || relFP == "." {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(absPath, filepath.FromSlash(relFP))); err == nil {
+			changedSet[relFP] = true
+		} else if os.IsNotExist(err) {
+			deletedSet[relFP] = true
+		} else {
+			changedSet[relFP] = true
+		}
+	}
+
+	for f := range changedSet {
+		plan.changedAndAdded = append(plan.changedAndAdded, f)
+	}
+	for f := range deletedSet {
+		plan.deletedFiles = append(plan.deletedFiles, f)
+	}
+
+	if !plan.forceFullSync {
+		queryTargets := make([]string, 0, len(plan.changedAndAdded)+len(plan.deletedFiles))
+		queryTargets = append(queryTargets, plan.changedAndAdded...)
+		queryTargets = append(queryTargets, plan.deletedFiles...)
+		if len(queryTargets) > 0 {
+			deps, dErr := st.FindDependentFiles(ctx, wsRecord.ID, repoRecord.ID, absPath, queryTargets)
+			if dErr == nil {
+				plan.dbDependents = deps
+			}
+		}
+	}
+	return plan
+}
 
 func buildTargetFromFlags(targetFlag, tagsFlag string, cgoChanged, cgoVal bool) *analyzer.BuildTargetSpec {
 	osStr, archStr := analyzer.ParseTargetFlag(targetFlag)
@@ -125,22 +328,32 @@ func handleAnalyze(path string) {
 		os.Exit(1)
 	}
 
+	var incrPlan *incrementalSyncPlan
 	if incrementalFlag {
-		var explicit []string
-		if analyzeFilesFlag != "" {
-			for _, f := range strings.Split(analyzeFilesFlag, ",") {
-				if trimmed := strings.TrimSpace(f); trimmed != "" {
-					explicit = append(explicit, trimmed)
-				}
-			}
-		}
-		_, deltas, _ := diff.CollectGitDeltas(absPath, false, "", explicit)
-		if !diff.HasSourceFileDeltas(deltas) && len(explicit) == 0 {
-			fmt.Printf("⚡ Incremental sync: 0 modified source code files in %s (skipping AST re-parse)\n", absPath)
+		incrPlan = planIncrementalSync(path, absPath)
+		if incrPlan.noOp {
+			fmt.Printf("⚡ Incremental sync: 0 modified source code files in %s (up-to-date, skipping AST re-parse)\n", absPath)
 			return
 		}
-		fmt.Printf("⚡ Incremental AST sync: %d modified file(s) detected in %s\n", len(deltas), absPath)
+		if incrPlan.forceFullSync {
+			fmt.Printf("⚡ Incremental sync: boundary/initial change detected in %s (running dependency-aware full sync)\n", absPath)
+		} else {
+			fmt.Printf("⚡ Incremental AST sync: %d changed, %d deleted, %d dependent file(s) in %s\n",
+				len(incrPlan.changedAndAdded), len(incrPlan.deletedFiles), len(incrPlan.dbDependents), absPath)
+		}
 		saveFlag = true
+	}
+
+	if analyzeNoCacheFlag {
+		prevDisableCache, hadDisableCache := os.LookupEnv("GARUDA_DISABLE_CACHE")
+		_ = os.Setenv("GARUDA_DISABLE_CACHE", "1")
+		defer func() {
+			if hadDisableCache {
+				_ = os.Setenv("GARUDA_DISABLE_CACHE", prevDisableCache)
+			} else {
+				_ = os.Unsetenv("GARUDA_DISABLE_CACHE")
+			}
+		}()
 	}
 
 	ctx := context.Background()
@@ -176,7 +389,7 @@ func handleAnalyze(path string) {
 			wsName = getWorkspaceName()
 		}
 		opts := analyzer.WorkspaceAnalysisOptions{
-			Cache:         sharedAnalysisCache,
+			Cache:         newAnalysisCache(),
 			WorkspaceName: wsName,
 			BuildTarget:   targetSpec,
 		}
@@ -193,7 +406,7 @@ func handleAnalyze(path string) {
 			fmt.Fprintf(os.Stderr, "❌ Analysis failed: %v\n", err)
 			os.Exit(1)
 		}
-		if goResult.Stats.Files == 0 && len(goResult.Entities) == 0 {
+		if goResult.BuildContext.ActiveFilesCount == 0 && len(goResult.Entities) == 0 {
 			fmt.Fprintf(os.Stderr, "❌ No Go files found in '%s'. Aborting.\n", path)
 			os.Exit(1)
 		}
@@ -201,20 +414,33 @@ func handleAnalyze(path string) {
 		language = "go"
 
 	case analyzer.IsTypeScriptProject(absPath):
-		fmt.Printf("🟦 Analyzing TypeScript project %s...\n", absPath)
+		fmt.Printf("🟦 Analyzing TypeScript/JavaScript project %s...\n", absPath)
 		tsResult, err := analyzer.AnalyzeTypeScriptWorkspace(ctx, absPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "❌ TypeScript analysis failed: %v\n", err)
+			fmt.Fprintf(os.Stderr, "❌ TypeScript/JavaScript analysis failed: %v\n", err)
 			os.Exit(1)
 		}
 		if len(tsResult.Entities) == 0 {
-			fmt.Fprintf(os.Stderr, "❌ No TypeScript entities extracted from '%s'. Aborting.\n", path)
+			fmt.Fprintf(os.Stderr, "❌ No TypeScript/JavaScript entities extracted from '%s'. Aborting.\n", path)
 			os.Exit(1)
 		}
 		result = tsResult
 		language = "typescript"
+		if result.BuildContext != nil && result.BuildContext.Language == "javascript" {
+			language = "javascript"
+		}
 		fmt.Printf("✓ %d entities, %d relationships extracted\n",
 			len(result.Entities), len(result.Relationships))
+		// A TypeScript monorepo can keep its backend in Python (server/).
+		if analyzer.IsPythonProject(absPath) {
+			if pyResult, err := analyzer.AnalyzePythonWorkspace(ctx, absPath); err == nil && len(pyResult.Entities) > 0 {
+				fmt.Printf("🐍 Also analysed Python code: %d entities, %d relationships\n", len(pyResult.Entities), len(pyResult.Relationships))
+				if len(pyResult.Entities) > len(tsResult.Entities) {
+					language = "python"
+				}
+				result = analyzer.MergeResults(result, pyResult)
+			}
+		}
 
 	case analyzer.IsPythonProject(absPath):
 		fmt.Printf("🐍 Analyzing Python project %s...\n", absPath)
@@ -231,6 +457,13 @@ func handleAnalyze(path string) {
 		language = "python"
 		fmt.Printf("✓ %d entities, %d relationships extracted\n",
 			len(result.Entities), len(result.Relationships))
+		// A Python project can ship its frontend in the same repository.
+		if analyzer.IsTypeScriptProject(absPath) {
+			if tsResult, err := analyzer.AnalyzeTypeScriptWorkspace(ctx, absPath); err == nil && len(tsResult.Entities) > 0 {
+				fmt.Printf("🟦 Also analysed TypeScript code: %d entities, %d relationships\n", len(tsResult.Entities), len(tsResult.Relationships))
+				result = analyzer.MergeResults(result, tsResult)
+			}
+		}
 
 	case analyzer.IsJavaProject(absPath):
 		fmt.Printf("☕ Analyzing Java project %s...\n", absPath)
@@ -248,11 +481,31 @@ func handleAnalyze(path string) {
 		fmt.Printf("✓ %d entities, %d relationships extracted\n",
 			len(result.Entities), len(result.Relationships))
 
+	case analyzer.IsJavaScriptProject(absPath):
+		fmt.Printf("🟨 Analyzing JavaScript project %s...\n", absPath)
+		jsResult, err := analyzer.AnalyzeTypeScriptWorkspace(ctx, absPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "❌ JavaScript analysis failed: %v\n", err)
+			os.Exit(1)
+		}
+		if len(jsResult.Entities) == 0 {
+			fmt.Fprintf(os.Stderr, "❌ No JavaScript entities extracted from '%s'. Aborting.\n", path)
+			os.Exit(1)
+		}
+		result = jsResult
+		language = "javascript"
+		fmt.Printf("✓ %d entities, %d relationships extracted\n",
+			len(result.Entities), len(result.Relationships))
+
 	default:
-		fmt.Fprintf(os.Stderr, "❌ No supported project marker found in '%s'.\n", absPath)
-		fmt.Fprintf(os.Stderr, "   Expected one of: go.mod, tsconfig.json, package.json, pyproject.toml, setup.py, pom.xml, build.gradle, build.gradle.kts\n")
+		fmt.Fprintf(os.Stderr, "❌ No supported project marker or JavaScript/TypeScript source found in '%s'.\n", absPath)
+		fmt.Fprintf(os.Stderr, "   Expected one of: go.mod, tsconfig.json, jsconfig.json, package.json (with TS/JS sources), pyproject.toml, setup.py, pom.xml, build.gradle, build.gradle.kts\n")
 		fmt.Fprintf(os.Stderr, "   (requirements.txt alone is not sufficient — it can appear in non-Python projects.)\n")
 		os.Exit(1)
+	}
+
+	if n := analyzer.MarkLinguistGenerated(absPath, result); n > 0 {
+		fmt.Printf("   🏭 %d entities in files .gitattributes marks linguist-generated are treated as generated code\n", n)
 	}
 
 	if result.BuildContext != nil {
@@ -267,12 +520,17 @@ func handleAnalyze(path string) {
 				result.BuildContext.ActiveFilesCount, result.BuildContext.SkippedByBuildTagsCount)
 		}
 	}
+	if !result.Stats.AnalysisComplete {
+		fmt.Printf("   ⚠️  Incomplete Analysis: %d type error(s), %d unresolved external import(s) (dependencies missing/uncached offline)\n",
+			result.Stats.TypeErrors, len(result.UnresolvedImports))
+	}
 
 	// ─────────────────────────────────────────────────────────────
 	// JSON output
 	// ─────────────────────────────────────────────────────────────
 	isJSONRequested := jsonFlag || jsonOutputFlag
 	if outputFlag != "" || isJSONRequested {
+		analyzer.CanonicalOrder(result)
 		data, err := json.MarshalIndent(result, "", "  ")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "⚠️ Failed to marshal JSON snapshot: %v\n", err)
@@ -302,16 +560,25 @@ func handleAnalyze(path string) {
 			os.Exit(1)
 		}
 
-		persistCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		persistCtx, cancel := context.WithTimeout(context.Background(), persistTimeout())
 		defer cancel()
 
-		_ = store.Migrate(dbURL, "migrations")
+		if err := store.Migrate(dbURL, "migrations"); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: database migration failed: %v\n", err)
+		}
 		st, err := store.NewPostgresStore(dbURL)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "❌ Failed to connect to DB: %v\n", err)
 			os.Exit(1)
 		}
 		defer st.Close()
+
+		wsHint := workspaceFlag
+		if wsHint == "" {
+			wsHint = getWorkspaceName()
+		}
+		tenantUUID = store.ResolveTenantForWorkspace(persistCtx, st.Pool(), tenantUUID, strings.TrimSpace(os.Getenv("GARUDA_TENANT_ID")) != "", wsHint)
+		tenantIDStr = tenantUUID.String()
 
 		decisionID, revisionID, rev, err := st.SaveAnalysisDecision(persistCtx, tenantIDStr, result)
 		if err != nil {
@@ -340,17 +607,7 @@ func handleAnalyze(path string) {
 			wsName = getWorkspaceName()
 		}
 
-		repoURL := repoFlag
-		if repoURL == "" {
-			cmd := exec.Command("git", "-C", path, "remote", "get-url", "origin")
-			if out, err := cmd.Output(); err == nil {
-				repoURL = strings.TrimSpace(string(out))
-			}
-			if repoURL == "" {
-				repoURL = "file://" + absPath
-			}
-		}
-		repoURL = sanitizeGitURL(repoURL)
+		repoURL := resolveAnalyzeRepoURL(path, absPath)
 
 		modulePath := modulePathFlag
 		if modulePath == "" {
@@ -387,7 +644,7 @@ func handleAnalyze(path string) {
 				if modulePath == "" {
 					modulePath = filepath.Base(absPath)
 				}
-			case "typescript":
+			case "typescript", "javascript":
 				pkgJSONPath := filepath.Join(path, "package.json")
 				if data, err := os.ReadFile(pkgJSONPath); err == nil {
 					var pkgMeta struct {
@@ -411,12 +668,24 @@ func handleAnalyze(path string) {
 				fmt.Fprintf(os.Stderr, "⚠️ Failed to create workspace '%s': %v\n", wsName, createErr)
 				return
 			}
-			workspaceID = newWs.ID
+			if newWs != nil {
+				workspaceID = newWs.ID
+			} else if resolvedID, rErr := store.ResolveWorkspaceID(persistCtx, st.Pool(), tenantUUID, wsName); rErr == nil {
+				workspaceID = resolvedID
+			}
 			if createErr == nil {
 				fmt.Printf("   Created workspace: %s\n", wsName)
 			}
 		} else {
 			workspaceID = wsRecord.ID
+		}
+		if workspaceID != uuid.Nil && absPath != "" {
+			_, _ = st.Pool().Exec(persistCtx, `
+				UPDATE workspaces
+				   SET root_path = $1, updated_at = NOW()
+				 WHERE id = $2
+				   AND (root_path IS NULL OR BTRIM(root_path) = '' OR root_path = '.')
+			`, absPath, workspaceID)
 		}
 
 		var repoID uuid.UUID
@@ -453,18 +722,92 @@ func handleAnalyze(path string) {
 			if out, err := gitCmd.Output(); err == nil {
 				commitSHA = strings.TrimSpace(string(out))
 			}
-			if incrementalFlag {
-				commitSHA = commitSHA[:min(8, len(commitSHA))] + "-dirty"
+			if commitSHA != "" {
+				if _, wtDeltas, wtErr := diff.CollectGitDeltas(absPath, false, "", nil); wtErr == nil && len(wtDeltas) > 0 {
+					commitSHA = commitSHA[:min(8, len(commitSHA))] + "-dirty"
+				}
 			}
 		}
 
-		err = st.SaveSemanticGraph(persistCtx, tenantUUID, workspaceID, repoID, revisionID, result, commitSHA)
-		if err != nil {
-			fmt.Printf("⚠️ Failed to save semantic graph: %v\n", err)
+		var saveErr error
+		if incrementalFlag && incrPlan != nil && !incrPlan.forceFullSync {
+			invSet := make(map[string]bool)
+			delSet := make(map[string]bool, len(incrPlan.deletedFiles))
+			for _, d := range incrPlan.deletedFiles {
+				delSet[d] = true
+			}
+			for _, f := range incrPlan.changedAndAdded {
+				if !delSet[f] {
+					invSet[f] = true
+				}
+			}
+			if result.IncrementalStats != nil {
+				for _, f := range result.IncrementalStats.InvalidatedFiles {
+					if !delSet[f] {
+						invSet[f] = true
+					}
+				}
+			}
+			var depCandidates []string
+			for _, f := range incrPlan.dbDependents {
+				if !delSet[f] && !invSet[f] {
+					depCandidates = append(depCandidates, f)
+				}
+			}
+			if len(depCandidates) > 0 {
+				filteredDeps, fErr := st.FilterFilesNeedingSync(persistCtx, tenantUUID, workspaceID, repoID, absPath, result, depCandidates)
+				if fErr != nil {
+					filteredDeps = depCandidates
+				}
+				for _, f := range filteredDeps {
+					invSet[f] = true
+				}
+			}
+			invalidatedFiles := make([]string, 0, len(invSet))
+			for f := range invSet {
+				invalidatedFiles = append(invalidatedFiles, f)
+			}
+			if len(invalidatedFiles) == 0 && len(incrPlan.deletedFiles) == 0 {
+				fmt.Printf("   ⚡ Semantic graph unchanged (0 affected files to update, commit: %s)\n",
+					commitSHA[:min(14, len(commitSHA))])
+				_ = st.UpdateRepositorySyncStatus(persistCtx, tenantIDStr, repoID, commitSHA, "synced")
+			} else {
+				incrStats, iErr := st.SaveIncrementalSemanticGraph(
+					persistCtx, tenantUUID, workspaceID, repoID, revisionID, absPath,
+					result, commitSHA, invalidatedFiles, incrPlan.deletedFiles,
+				)
+				if iErr != nil {
+					saveErr = iErr
+				} else {
+					fmt.Printf("   ⚡ Incremental graph synced (+%d/-%d entities, +%d/-%d claims across %d invalidated file(s), unaffected preserved, commit: %s)\n",
+						incrStats.EntitiesUpserted, incrStats.EntitiesDeleted,
+						incrStats.ClaimsUpserted, incrStats.ClaimsDeleted,
+						len(invalidatedFiles), commitSHA[:min(14, len(commitSHA))])
+					_ = st.UpdateRepositorySyncStatus(persistCtx, tenantIDStr, repoID, commitSHA, "synced")
+				}
+			}
 		} else {
-			fmt.Printf("   🧠 Semantic graph saved (%d entities, %d relationships, commit: %s)\n",
-				len(result.Entities), len(result.Relationships), commitSHA[:min(14, len(commitSHA))])
-			_ = st.UpdateRepositorySyncStatus(persistCtx, tenantIDStr, repoID, commitSHA, "synced")
+			saveErr = st.SaveSemanticGraph(persistCtx, tenantUUID, workspaceID, repoID, revisionID, result, commitSHA)
+			if saveErr == nil {
+				fmt.Printf("   🧠 Semantic graph saved (%d entities, %d relationships, commit: %s)\n",
+					len(result.Entities), len(result.Relationships), commitSHA[:min(14, len(commitSHA))])
+				if nc, ne, pErr := st.PruneStaleGraph(persistCtx, workspaceID, repoID, revisionID); pErr != nil {
+					fmt.Fprintf(os.Stderr, "⚠️ Could not remove outdated graph entries: %v\n", pErr)
+				} else if nc > 0 || ne > 0 {
+					fmt.Printf("   🧹 Removed %d relationship(s) and %d symbol(s) the previous analysis saved and this one no longer finds\n", nc, ne)
+				}
+				_ = st.UpdateRepositorySyncStatus(persistCtx, tenantIDStr, repoID, commitSHA, "synced")
+			}
+		}
+		if saveErr != nil {
+			// A graph that was not saved is a failed analysis: exit non-zero
+			// so callers (the dashboard's repository indexing, CI) report the
+			// failure instead of a successful scan with no code in it.
+			fmt.Fprintf(os.Stderr, "❌ Failed to save semantic graph: %v\n", saveErr)
+			if errors.Is(saveErr, context.DeadlineExceeded) {
+				fmt.Fprintf(os.Stderr, "   Saving took longer than %s. Set GARUDA_PERSIST_TIMEOUT (for example 30m) and run again.\n", persistTimeout())
+			}
+			os.Exit(1)
 		}
 	}
 }
@@ -556,4 +899,16 @@ func printDiffReport(report *analyzer.DiffReport) {
 	fmt.Printf("  Additions:        %d\n", report.Summary.Additions)
 	fmt.Printf("  Removals:         %d\n", report.Summary.Removals)
 	fmt.Printf("  Modified:         %d\n", report.Summary.Modified)
+}
+
+// persistTimeout bounds how long saving an analysis may take. Large
+// repositories write hundreds of thousands of rows; the old fixed 60s
+// failed on them. GARUDA_PERSIST_TIMEOUT accepts a Go duration ("30m").
+func persistTimeout() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("GARUDA_PERSIST_TIMEOUT")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	}
+	return 15 * time.Minute
 }

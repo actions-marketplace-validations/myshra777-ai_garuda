@@ -22,6 +22,7 @@ import (
 	"github.com/myshra777-ai/garuda/internal/budget"
 	"github.com/myshra777-ai/garuda/internal/config"
 	"github.com/myshra777-ai/garuda/internal/engine"
+	"github.com/myshra777-ai/garuda/internal/memlimit"
 	"github.com/myshra777-ai/garuda/internal/store"
 	"github.com/myshra777-ai/garuda/internal/tenant"
 	"github.com/myshra777-ai/garuda/internal/types"
@@ -43,15 +44,31 @@ type MCPServer struct {
 	sessionDBID  uuid.UUID
 	sessionMu    sync.RWMutex
 	oriented     bool
+	// scope pins HTTP sessions to a tenant and workspaces (nil over stdio).
+	scope         *mcpScope
+	namingProfile toolNamingProfile
 }
 
 func main() {
+	memlimit.Apply()
+	if len(os.Args) > 1 && (os.Args[1] == "keys" || os.Args[1] == "oauth-client") {
+		os.Exit(runCredentialCommand(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	for _, arg := range os.Args[1:] {
 		switch arg {
 		case "--help", "-h", "help":
 			fmt.Println(version.MCPHelpBanner())
-			fmt.Println("Usage: garuda-mcp [--version | --help]")
+			fmt.Println("Usage: garuda-mcp [--http [addr]] [--tool-naming canonical|portable] [--version | --help]")
+			fmt.Println("       garuda-mcp keys create --workspace <name> [--days N] [--name label]")
+			fmt.Println("       garuda-mcp oauth-client create --redirect-uri <url> [--name label] [--public]")
+			fmt.Println("  (no flag)        MCP over stdio, for clients that launch a local command")
+			fmt.Println("  --http [addr]    MCP over HTTP at http://addr/mcp, for clients that add a server by URL")
+			fmt.Println("                   (default 127.0.0.1:8096, or GARUDA_MCP_HTTP_ADDR)")
+			fmt.Println("  --tool-naming    Tool naming profile: canonical (garuda.*, default) or portable (garuda_*)")
 			fmt.Println("Environment Controls:")
+			fmt.Println("  GARUDA_MCP_HTTP_TOKEN=<secret>  Bearer token for --http; required unless listening on a loopback address")
+			fmt.Println("  GARUDA_MCP_HTTP_ALLOWED_ORIGINS=https://a,https://b  Browser origins allowed besides localhost")
+			fmt.Println("  GARUDA_MCP_TOOL_NAMING=portable Expose ^[a-zA-Z0-9_-]{1,64}$ tool names (garuda_*) for strict MCP clients")
 			fmt.Println("  GARUDA_MCP_READ_ONLY=true       Reject all 13 mutating tools (fail-closed read-only mode)")
 			fmt.Println("  GARUDA_MCP_APPROVER=<email>     Cryptographically attest human stakeholder identity for co-signed decisions")
 			fmt.Println("  GARUDA_TALON_ENFORCE=true       Attach active Talon contract metadata on initial unoriented tool call")
@@ -69,7 +86,24 @@ func main() {
 
 	enc := json.NewEncoder(os.Stdout)
 
+	namingProfile, npErr := resolveToolNamingProfile(os.Args[1:])
+	if npErr != nil {
+		_ = enc.Encode(MCPResponse{
+			JSONRPC: "2.0",
+			Error: &MCPError{
+				Code:    -32000,
+				Message: npErr.Error(),
+			},
+		})
+		fmt.Fprintln(os.Stderr, "garuda-mcp:", npErr)
+		os.Exit(1)
+	}
+
+	explicitTenantFromEnv := strings.TrimSpace(os.Getenv("GARUDA_TENANT_ID")) != ""
 	config.LoadDotEnv()
+	if !explicitTenantFromEnv && strings.TrimSpace(os.Getenv("GARUDA_TENANT_ID")) != "" {
+		dotEnvTenantDefault = true
+	}
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" && os.Getenv("GARUDA_ENV") != "production" {
 		dbURL = config.ResolveDBURL()
@@ -114,12 +148,46 @@ func main() {
 		sessionID:           uuid.New().String(),
 		startedAt:           time.Now().UTC(),
 		instanceHash:        computeInstanceHash(),
+		scope:               scopeFromEnv(),
+		namingProfile:       namingProfile,
 	}
 
 	slog.Info("Garuda MCP Server ready",
 		"session_id", server.sessionID,
 		"pid", os.Getpid(),
 	)
+
+	if addr := httpListenFromArgs(os.Args[1:]); addr != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		httpScope := scopeFromEnv()
+		newSession := func(id *mcpIdentity) mcpSession {
+			sc := httpScope
+			if s := id.scope(); s != nil {
+				if s.tenantID == "" && httpScope != nil {
+					s.tenantID = httpScope.tenantID
+				}
+				sc = s
+			}
+			return &MCPServer{
+				store:               dbStore,
+				lineageEngine:       lineageEngine,
+				contradictionEngine: contradictionEngine,
+				authService:         authService,
+				jwtConfig:           jwtConfig,
+				sessionID:           uuid.New().String(),
+				startedAt:           time.Now().UTC(),
+				instanceHash:        server.instanceHash,
+				scope:               sc,
+				namingProfile:       namingProfile,
+			}
+		}
+		if err := serveMCPHTTP(ctx, addr, newSession); err != nil {
+			fmt.Fprintln(os.Stderr, "garuda-mcp:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
@@ -1190,7 +1258,7 @@ var allTools = []map[string]interface{}{
 	},
 	{
 		"name":        "garuda.docs_graph",
-		"description": "Retrieve the 4-Tier Document-to-Code & Guardrails Lineage Matrix (Documents -> Normative Rules -> Active Policies -> AST Symbols).",
+		"description": "Retrieve the 4-Tier Document-to-Code & Guardrails Lineage Matrix (Documents -> Normative Rules -> Active Policies -> AST Symbols) plus optional non-normative structured document knowledge.",
 		"inputSchema": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -1202,12 +1270,20 @@ var allTools = []map[string]interface{}{
 					"type":        "string",
 					"description": "Optional filter: ADR, SPEC, POLICY, or ALL",
 				},
+				"query": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional search filter across non-normative documentation knowledge headings, summaries, and code_refs",
+				},
+				"include_knowledge": map[string]interface{}{
+					"type":        "boolean",
+					"description": "Include non-normative document_knowledge items (default true)",
+				},
 			},
 		},
 	},
 	{
 		"name":        "garuda.docs_ingest",
-		"description": "Ingest Markdown ADRs or design specifications into document_claims and correlate them against workspace AST symbols.",
+		"description": "Ingest ADRs, design specs, structured YAML/JSON configs, and agent instruction files (Markdown, PDF, DOCX, TXT, RST, YAML, JSON) from a file or folder into document_claims and non-normative document_knowledge.",
 		"inputSchema": map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -1218,6 +1294,10 @@ var allTools = []map[string]interface{}{
 				"path": map[string]interface{}{
 					"type":        "string",
 					"description": "File or directory path to ingest (default docs/adr)",
+				},
+				"recursive": map[string]interface{}{
+					"type":        "boolean",
+					"description": "Also ingest documents in subfolders (up to 500 files; skips hidden folders, node_modules and vendor)",
 				},
 			},
 		},
@@ -1441,6 +1521,107 @@ var allTools = []map[string]interface{}{
 		},
 	},
 	{
+		"name":        "garuda.change_history",
+		"description": "Phase P11 Change History: scan a bounded incremental git history window, attribute a file:line finding via git blame, compute written-rule violation trends, and extract decisions from commits and docs. Author identity is omitted by default.",
+		"inputSchema": map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"workspace":       map[string]interface{}{"type": "string", "description": "Workspace name"},
+				"repo_dir":        map[string]interface{}{"type": "string", "description": "Repository directory inside allowed MCP roots"},
+				"limit":           map[string]interface{}{"type": "integer", "description": "Maximum commits in bounded history window (default 200)"},
+				"since_commit":    map[string]interface{}{"type": "string", "description": "Optional incremental cursor commit SHA"},
+				"file":            map[string]interface{}{"type": "string", "description": "Optional file path for git blame finding attribution"},
+				"line":            map[string]interface{}{"type": "integer", "description": "Optional 1-based line number for git blame finding attribution"},
+				"include_authors": map[string]interface{}{"type": "boolean", "description": "Include commit author name/email (default false)"},
+				"tenant_id":       map[string]interface{}{"type": "string", "description": "Optional tenant UUID"},
+			},
+		},
+	},
+	{
+		"name":        "garuda.onboarding_brief",
+		"description": "Phase P12 Onboarding Brief: return a concise first-connect orientation brief for AI coding agents covering key components, risky code, active rules, and recent architectural decisions.",
+		"inputSchema": map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"workspace": map[string]interface{}{"type": "string", "description": "Workspace name"},
+				"agent_id":  map[string]interface{}{"type": "string", "description": "Optional agent identifier"},
+				"tenant_id": map[string]interface{}{"type": "string", "description": "Optional tenant UUID"},
+			},
+		},
+	},
+	{
+		"name":        "garuda.draft_adr",
+		"description": "Phase P12 Draft ADR: propose a MADR-compatible Markdown ADR and companion declarative YAML policy for human approval. Never applies or writes files automatically.",
+		"inputSchema": map[string]interface{}{
+			"type":     "object",
+			"required": []string{"title"},
+			"properties": map[string]interface{}{
+				"workspace":      map[string]interface{}{"type": "string", "description": "Workspace name"},
+				"number":         map[string]interface{}{"type": "integer", "description": "ADR sequence number (e.g. 4 for ADR-0004)"},
+				"title":          map[string]interface{}{"type": "string", "description": "Short ADR title"},
+				"context":        map[string]interface{}{"type": "string", "description": "Problem context motivating the decision"},
+				"decision":       map[string]interface{}{"type": "string", "description": "Architectural decision statement"},
+				"consequences":   map[string]interface{}{"type": "string", "description": "Expected trade-offs and consequences"},
+				"rule_subject":   map[string]interface{}{"type": "string", "description": "Rule subject package or symbol"},
+				"rule_modality":  map[string]interface{}{"type": "string", "description": "MUST or MUST_NOT"},
+				"rule_predicate": map[string]interface{}{"type": "string", "description": "CALLS or IMPORTS"},
+				"rule_object":    map[string]interface{}{"type": "string", "description": "Rule target package or symbol"},
+				"severity":       map[string]interface{}{"type": "string", "description": "BLOCK, REVIEW, or WARN"},
+				"tenant_id":      map[string]interface{}{"type": "string", "description": "Optional tenant UUID"},
+			},
+		},
+	},
+	{
+		"name":        "garuda.runtime_reconcile",
+		"description": "P7 Live Runtime OTel Reconciliation: parse OpenTelemetry OTLP/JSON traces and reconcile spans against static AST symbols to report SUPPORTED, UNVERIFIED, CONTRADICTED, and unmapped live runtime paths.",
+		"inputSchema": map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"otel_file": map[string]interface{}{"type": "string", "description": "Optional path to OTLP/JSON trace file inside repository root"},
+				"otel_json": map[string]interface{}{"type": "string", "description": "Optional inline OTLP/JSON trace payload"},
+				"repo_dir":  map[string]interface{}{"type": "string", "description": "Optional repository root inside allowed MCP roots"},
+				"workspace": map[string]interface{}{"type": "string", "description": "Optional workspace name"},
+				"tenant_id": map[string]interface{}{"type": "string", "description": "Optional tenant UUID"},
+			},
+		},
+	},
+	{
+		"name":        "garuda.contract_audit",
+		"description": "P5 Contract Intelligence: scan OpenAPI, Protobuf, and GraphQL specs against code routes and client calls to detect contractual holes, undocumented endpoints, and ghost dependencies, or diff two OpenAPI specs for breaking changes.",
+		"inputSchema": map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"repo_dir":  map[string]interface{}{"type": "string", "description": "Optional repository root inside allowed MCP roots"},
+				"base_spec": map[string]interface{}{"type": "string", "description": "Optional base OpenAPI spec path for breaking-change diff"},
+				"head_spec": map[string]interface{}{"type": "string", "description": "Optional head OpenAPI spec path for breaking-change diff"},
+				"format":    map[string]interface{}{"type": "string", "description": "Response format: both (default), json, or markdown"},
+				"workspace": map[string]interface{}{"type": "string", "description": "Optional workspace name"},
+				"tenant_id": map[string]interface{}{"type": "string", "description": "Optional tenant UUID"},
+			},
+		},
+	},
+	{
+		"name":        "garuda.pr_brief",
+		"description": "P0.4 PR Change Brief: trace incoming AST edges backwards from modified symbols (or a target symbol) up to service boundaries and entrypoints (HTTP routes, CLI commands, services.yaml entrypoints), map CODEOWNERS and services.yaml owners, and return both structured JSON and Markdown.",
+		"inputSchema": map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"workspace":        map[string]interface{}{"type": "string", "description": "Workspace name"},
+				"symbol":           map[string]interface{}{"type": "string", "description": "Optional single symbol name to trace backwards to entrypoints"},
+				"target":           map[string]interface{}{"type": "string", "description": "Alias for symbol"},
+				"diff":             map[string]interface{}{"type": "string", "description": "Git revision or range (e.g. main...HEAD or HEAD~1..HEAD)"},
+				"staged":           map[string]interface{}{"type": "boolean", "description": "Trace staged git index changes"},
+				"files":            map[string]interface{}{"type": "string", "description": "Comma-separated list of modified files"},
+				"services":         map[string]interface{}{"type": "string", "description": "Optional path to services.yaml (auto-discovers services.yaml or .garuda/services.yaml)"},
+				"repo_dir":         map[string]interface{}{"type": "string", "description": "Optional repository root inside allowed MCP roots"},
+				"max_depth":        map[string]interface{}{"type": "integer", "description": "Maximum reverse AST hop depth (default 6, max 12)"},
+				"include_inferred": map[string]interface{}{"type": "boolean", "description": "Include heuristic/inferred edges (default true)"},
+				"format":           map[string]interface{}{"type": "string", "description": "Response format: both (default), json, or markdown"},
+				"tenant_id":        map[string]interface{}{"type": "string", "description": "Optional tenant UUID"},
+			},
+		},
+	},
+	{
 		"name":        "garuda.preflight_bundle",
 		"description": "Single-call token-saving pre-edit bundle combining snapshot freshness, talon_pre_edit briefing, test coverage, and declared ownership for a symbol or file.",
 		"inputSchema": map[string]interface{}{
@@ -1524,7 +1705,11 @@ func (s *MCPServer) handleInitialize(req MCPRequest) MCPResponse {
 				"prompts":   map[string]interface{}{},
 				"resources": map[string]interface{}{},
 			},
-			"instructions": "Garuda Talon Active Enforcement is enabled. Call garuda.talon_pre_edit before modifying code and garuda.talon_verify_edit immediately after editing to verify 0 net-new policy or ADR violations.",
+			"instructions": fmt.Sprintf(
+				"Garuda Talon Active Enforcement is enabled. Call %s before modifying code and %s immediately after editing to verify 0 net-new policy or ADR violations.",
+				s.formatToolName("garuda.talon_pre_edit"),
+				s.formatToolName("garuda.talon_verify_edit"),
+			),
 			"serverInfo": map[string]interface{}{
 				"name":    "garuda-mcp",
 				"version": version.SemVer,
@@ -1538,7 +1723,7 @@ func (s *MCPServer) handleToolsList(req MCPRequest) MCPResponse {
 		JSONRPC: "2.0",
 		ID:      req.ID,
 		Result: map[string]interface{}{
-			"tools": allTools,
+			"tools": s.toolsForClient(),
 		},
 	}
 }
@@ -1571,18 +1756,22 @@ func (s *MCPServer) checkAndConsumeBudget(ctx context.Context, tenantID uuid.UUI
 }
 
 func (s *MCPServer) handleToolsCall(req MCPRequest) MCPResponse {
-	toolName, ok := req.Params["name"].(string)
+	requestedName, ok := req.Params["name"].(string)
 	if !ok {
 		return s.errorResponse(req.ID, -32602, "Invalid tool name")
 	}
 
-	if !toolNames[toolName] {
-		return s.errorResponse(req.ID, -32601, "Tool not found: "+toolName)
+	toolName, ok := s.resolveToolName(requestedName)
+	if !ok {
+		return s.errorResponse(req.ID, -32601, "Tool not found: "+requestedName)
 	}
 
 	args, _ := req.Params["arguments"].(map[string]interface{})
 	if args == nil {
 		args = map[string]interface{}{}
+	}
+	if err := s.scope.apply(args); err != nil {
+		return s.errorResponse(req.ID, -32602, err.Error())
 	}
 
 	agentID, _ := args["agent_id"].(string)
@@ -1590,9 +1779,10 @@ func (s *MCPServer) handleToolsCall(req MCPRequest) MCPResponse {
 		agentID = "mcp-agent"
 	}
 
-	// Enforce GARUDA_MCP_READ_ONLY at the dispatch gate (BUG-02)
+	// Enforce GARUDA_MCP_READ_ONLY at the dispatch gate using canonical name so
+	// portable aliases cannot bypass mutating-tool restrictions (BUG-02 / AGY-MCP-001).
 	if ReadOnlyMode() && IsMutatingTool(toolName, args) {
-		rej := ReadOnlyRejection(toolName)
+		rej := ReadOnlyRejection(requestedName)
 		return MCPResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
@@ -1605,6 +1795,14 @@ func (s *MCPServer) handleToolsCall(req MCPRequest) MCPResponse {
 				},
 			},
 		}
+	}
+
+	// A workspace named in the call that does not exist is an error, not
+	// an empty workspace: tools ignored the resolution error and answered
+	// with zero entities and a success status, so a typo looked like an
+	// empty graph.
+	if msg := s.unknownWorkspaceError(toolName, args); msg != "" {
+		return s.errorResponse(req.ID, -32602, msg)
 	}
 
 	start := time.Now()
@@ -1716,6 +1914,18 @@ func (s *MCPServer) handleToolsCall(req MCPRequest) MCPResponse {
 		result, err = s.handleAuditExport(args)
 	case "garuda.preflight_bundle":
 		result, err = s.handlePreflightBundle(args)
+	case "garuda.change_history":
+		result, err = s.handleChangeHistory(args)
+	case "garuda.onboarding_brief":
+		result, err = s.handleOnboardingBrief(args)
+	case "garuda.draft_adr":
+		result, err = s.handleDraftADR(args)
+	case "garuda.pr_brief":
+		result, err = s.handlePRBrief(args)
+	case "garuda.contract_audit":
+		result, err = s.handleContractAudit(args)
+	case "garuda.runtime_reconcile":
+		result, err = s.handleRuntimeReconcile(args)
 	default:
 		return s.errorResponse(req.ID, -32601, "Tool not found: "+toolName)
 	}
@@ -1737,7 +1947,13 @@ func (s *MCPServer) handleToolsCall(req MCPRequest) MCPResponse {
 			reqWs, _ := args["workspace"].(string)
 			avail := []string{"default", "audit-sandbox"}
 			if s.store != nil && s.safePool() != nil {
-				if rows, qErr := s.safePool().Query(context.Background(), `SELECT DISTINCT name FROM workspaces ORDER BY name ASC LIMIT 25`); qErr == nil {
+				// Only the requesting tenant's workspaces: listing every
+				// tenant's names here leaked them across accounts.
+				listTenant, tErr := s.resolveTenant(args)
+				if tErr != nil || listTenant == uuid.Nil {
+					listTenant = defaultTenantID
+				}
+				if rows, qErr := s.safePool().Query(context.Background(), `SELECT DISTINCT name FROM workspaces WHERE tenant_id = $1 ORDER BY name ASC LIMIT 25`, listTenant); qErr == nil {
 					var dbWs []string
 					for rows.Next() {
 						var wn string
@@ -1783,7 +1999,7 @@ func (s *MCPServer) handleToolsCall(req MCPRequest) MCPResponse {
 			"content": []map[string]interface{}{
 				{
 					"type": "text",
-					"text": mustJSON(result),
+					"text": serializeToolResult(toolName, result),
 				},
 			},
 		},
@@ -1798,7 +2014,10 @@ func (s *MCPServer) handleProposeDecision(args map[string]interface{}) (interfac
 	if ReadOnlyMode() {
 		return ReadOnlyRejection("garuda.propose_decision"), nil
 	}
-	tenantID, _ := s.resolveTenant(args)
+	tenantID, err := s.resolveTenant(args)
+	if err != nil {
+		return nil, err
+	}
 	agentID, _ := args["agent_id"].(string)
 	if agentID == "" {
 		agentID = "mcp-agent"
@@ -1830,7 +2049,10 @@ func (s *MCPServer) processProposeDecisionLogic(args map[string]interface{}) (in
 	}
 	scopeDomain, _ := args["scope_domain"].(string)
 	scopeSystem, _ := args["scope_system"].(string)
-	tenantID, _ := s.resolveTenant(args)
+	tenantID, err := s.resolveTenant(args)
+	if err != nil {
+		return nil, err
+	}
 
 	if tenantID == uuid.Nil {
 		tenantID = tenant.CanonicalID
@@ -1888,13 +2110,16 @@ func (s *MCPServer) handleQuery(args map[string]interface{}) (interface{}, error
 			"status":   "rejected",
 			"rejected": true,
 			"query":    query,
-			"reason":   "garuda.query does not accept raw SQL; use garuda.entities or garuda.find_entity",
+			"reason":   fmt.Sprintf("%s does not accept raw SQL; use %s or %s", s.formatToolName("garuda.query"), s.formatToolName("garuda.entities"), s.formatToolName("garuda.find_entity")),
 			"count":    0,
 			"results":  []interface{}{},
 		}, nil
 	}
 
-	tenantID, _ := s.resolveTenant(args)
+	tenantID, err := s.resolveTenant(args)
+	if err != nil {
+		return nil, err
+	}
 	commitBudget, err := s.checkAndConsumeBudget(ctx, tenantID, "mcp-agent", "query", args)
 	if err != nil {
 		return nil, err
@@ -1990,7 +2215,10 @@ func (s *MCPServer) handleQuery(args map[string]interface{}) (interface{}, error
 // Accepts `decision_id`, `symbol`, `name`, `entity_id`, or `actor`.
 func (s *MCPServer) handleGetLineage(args map[string]interface{}) (interface{}, error) {
 	ctx := context.Background()
-	tenantID, _ := s.resolveTenant(args)
+	tenantID, err := s.resolveTenant(args)
+	if err != nil {
+		return nil, err
+	}
 	commitBudget, err := s.checkAndConsumeBudget(ctx, tenantID, "mcp-agent", "get_lineage", args)
 	if err != nil {
 		return nil, err
@@ -2201,7 +2429,10 @@ func (s *MCPServer) handleDetectContradictions(args map[string]interface{}) (int
 // lookups directly to handleBlastRadius so B4 and B6 return identical blast-radius results.
 func (s *MCPServer) handleGetImpact(args map[string]interface{}) (interface{}, error) {
 	ctx := context.Background()
-	tenantID, _ := s.resolveTenant(args)
+	tenantID, err := s.resolveTenant(args)
+	if err != nil {
+		return nil, err
+	}
 	commitBudget, err := s.checkAndConsumeBudget(ctx, tenantID, "mcp-agent", "get_impact", args)
 	if err != nil {
 		return nil, err
@@ -2263,8 +2494,26 @@ func (s *MCPServer) handleGetImpact(args map[string]interface{}) (interface{}, e
 // ─────────────────────────────────────────────────────────────────────────────
 
 func (s *MCPServer) resolveTenant(args map[string]interface{}) (uuid.UUID, error) {
-	if tenantStr, ok := args["tenant_id"].(string); ok && tenantStr != "" {
-		return uuid.Parse(tenantStr)
+	if s != nil && s.scope != nil && strings.TrimSpace(s.scope.tenantID) != "" {
+		parsed, err := uuid.Parse(strings.TrimSpace(s.scope.tenantID))
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("invalid scoped tenant_id %q: %w", s.scope.tenantID, err)
+		}
+		return parsed, nil
+	}
+	if raw, ok := args["tenant_id"].(string); ok && strings.TrimSpace(raw) != "" {
+		parsed, err := uuid.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("invalid tenant_id %q: %w", raw, err)
+		}
+		return parsed, nil
+	}
+	if envTid := strings.TrimSpace(os.Getenv("GARUDA_TENANT_ID")); envTid != "" {
+		parsed, err := uuid.Parse(envTid)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("invalid GARUDA_TENANT_ID %q: %w", envTid, err)
+		}
+		return parsed, nil
 	}
 	return tenant.CanonicalID, nil
 }
@@ -2283,4 +2532,41 @@ func (s *MCPServer) errorResponse(id interface{}, code int, message string) MCPR
 func mustJSON(v interface{}) string {
 	b, _ := json.MarshalIndent(v, "", "  ")
 	return SanitizeGlobalJSONString(string(b))
+}
+
+// serializeToolResult preserves caller-supplied continuity payload fidelity
+// (e.g. exact verified_evidence_references paths across handoff/resume) while
+// sanitizing internal repo telemetry paths for all other tools (GAR57-GAP-01).
+func serializeToolResult(toolName string, v interface{}) string {
+	b, _ := json.MarshalIndent(v, "", "  ")
+	switch toolName {
+	case "garuda.resume", "garuda.handoff":
+		return string(b)
+	default:
+		return SanitizeGlobalJSONString(string(b))
+	}
+}
+
+// workspaceOptionalTools may be called with a workspace that does not exist
+// yet: they create it or do not read it.
+var workspaceOptionalTools = map[string]bool{
+	"garuda.create_workspace": true,
+	"garuda.doctor_diagnose":  true,
+}
+
+// unknownWorkspaceError returns a message when the call names a workspace
+// (in its arguments) that the database does not have.
+func (s *MCPServer) unknownWorkspaceError(toolName string, args map[string]interface{}) string {
+	if workspaceOptionalTools[toolName] || s == nil || s.store == nil || s.safePool() == nil {
+		return ""
+	}
+	name, _ := args["workspace"].(string)
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	if _, _, err := s.resolveTenantAndWorkspace(args); err != nil {
+		return fmt.Sprintf("%v. List workspaces with `garuda workspace list`, or create one with %s.", err, s.formatToolName("garuda.create_workspace"))
+	}
+	return ""
 }

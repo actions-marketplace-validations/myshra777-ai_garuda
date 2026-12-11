@@ -18,12 +18,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/myshra777-ai/garuda/internal/buildinfo"
 	"github.com/myshra777-ai/garuda/internal/config"
 	"github.com/myshra777-ai/garuda/internal/tenant"
 	"github.com/spf13/cobra"
 )
 
-var version = "v1.9.12"
+var version = "v2.0.0"
 
 var (
 	summaryFlag    bool
@@ -64,6 +65,7 @@ and seals governance verdicts in an RFC 6962 Merkle ledger.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if versionFlag {
 			fmt.Printf("Garuda Runtime Engine %s (%s/%s)\n", resolveRuntimeVersion(), runtime.GOOS, runtime.GOARCH)
+			fmt.Printf("Build: %s\n", buildinfo.Get())
 			return
 		}
 

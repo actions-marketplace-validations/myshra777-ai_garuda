@@ -90,24 +90,39 @@ func IsMutatingTool(toolName string, args map[string]interface{}) bool {
 	}
 }
 
+// IsFixturePathForRoot strips wsRoot (when non-empty) before checking IsFixturePath,
+// ensuring repos checked out inside a parent directory named garuda-bench or
+// fixtures do not suppress production entities in MCP handlers (GA54-DEF-001).
+func IsFixturePathForRoot(wsRoot, pathOrPkg string) bool {
+	trimmedRoot := strings.TrimRight(strings.ToLower(filepath.ToSlash(strings.TrimSpace(wsRoot))), "/")
+	p := strings.ToLower(filepath.ToSlash(strings.TrimSpace(pathOrPkg)))
+	if trimmedRoot != "" && trimmedRoot != "." && strings.HasPrefix(p, trimmedRoot+"/") {
+		p = p[len(trimmedRoot)+1:]
+	}
+	return IsFixturePath(p)
+}
+
 // IsFixturePath returns true if a file path or package belongs to benchmark, test, or tutorial fixtures (B-01, B-14, B-18).
 func IsFixturePath(pathOrPkg string) bool {
-	p := strings.ToLower(filepath.ToSlash(strings.TrimSpace(pathOrPkg)))
-	return strings.Contains(p, "test/benchmark/truth_fixtures") ||
-		strings.Contains(p, "test/fixtures/") ||
-		strings.Contains(p, "fixtures/") ||
-		strings.Contains(p, "active_contradictions") ||
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(pathOrPkg), "\\", "/"))
+	p := "/" + strings.TrimLeft(norm, "/")
+	return strings.Contains(p, "/test/benchmark/truth_fixtures/") ||
+		strings.Contains(p, "/test/fixtures/") ||
+		strings.Contains(p, "/fixtures/") ||
+		strings.Contains(p, "/__fixtures__/") ||
+		strings.Contains(p, "/active_contradictions/") ||
 		strings.Contains(p, "/testdata/") ||
-		strings.Contains(p, "garuda-bench") ||
-		strings.Contains(p, "docs_src") ||
-		strings.Contains(p, "conftest")
+		strings.Contains(p, "/garuda-bench/") ||
+		strings.Contains(p, "/docs_src/") ||
+		strings.HasSuffix(p, "/conftest.py") ||
+		strings.Contains(p, "conftest") && !strings.Contains(p, "/")
 }
 
 // IsThirdPartyValidationPath returns true if a path or package belongs to the external
 // validation corpus (go/chi, go/cobra, py/sqlmodel) rather than first-party Garuda code.
 func IsThirdPartyValidationPath(pathOrPkg string) bool {
 	p := strings.ToLower(filepath.ToSlash(strings.TrimSpace(pathOrPkg)))
-	return strings.Contains(p, "garuda-validation") ||
+	return strings.Contains(p, "/garuda-validation/") ||
 		strings.HasPrefix(p, "go/chi") ||
 		strings.HasPrefix(p, "go/cobra") ||
 		strings.HasPrefix(p, "py/sqlmodel") ||
@@ -123,15 +138,13 @@ func ExcludeFixturesSQL(col string, includeFixtures bool) string {
 		return ""
 	}
 	pkgCol := "package"
-	if strings.HasPrefix(col, "e.") {
-		pkgCol = "e.package"
-	} else if strings.HasPrefix(col, "ef.") {
-		pkgCol = "ef.package"
+	wsCol := "workspace_id"
+	if i := strings.Index(col, "."); i > 0 {
+		prefix := col[:i+1]
+		pkgCol = prefix + "package"
+		wsCol = prefix + "workspace_id"
 	}
-	return fmt.Sprintf(
-		" AND COALESCE(%s, '') NOT ILIKE '%%fixture%%' AND COALESCE(%s, '') NOT ILIKE '%%/testdata/%%' AND COALESCE(%s, '') NOT ILIKE '%%active_contradictions%%' AND COALESCE(%s, '') NOT ILIKE '%%garuda-bench%%' AND COALESCE(%s, '') NOT ILIKE '%%docs_src%%' AND COALESCE(%s, '') NOT ILIKE '%%conftest%%' AND COALESCE(%s, '') NOT ILIKE '%%conftest%%'",
-		col, col, col, col, col, col, pkgCol,
-	)
+	return store.AnchoredEntityScopeSQL(col, pkgCol, wsCol)
 }
 
 func IncludeFixturesRequested(args map[string]interface{}) bool {
@@ -164,16 +177,19 @@ func ExtractSourceSnippet(filePath string, lineStart int) string {
 	if clean == "" || lineStart <= 0 {
 		return ""
 	}
-	repoRoot := resolveMCPRepoRoot()
-	candidates := []string{
-		filepath.Join(repoRoot, clean),
-		filePath,
-	}
+	// Read only inside the roots Garuda may read, whatever the path says.
+	roots := mcpAllowedRoots()
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		candidates = append(candidates,
-			filepath.Join(home, "garuda", clean),
-			filepath.Join(home, "garuda-validation", clean),
-		)
+		roots = append(roots, filepath.Join(home, "garuda"), filepath.Join(home, "garuda-validation"))
+	}
+	var candidates []string
+	for _, root := range roots {
+		if safe, ok := confinePath(root, clean); ok {
+			candidates = append(candidates, safe)
+		}
+	}
+	if safe, ok := confineToAny(roots, filePath); ok {
+		candidates = append(candidates, safe)
 	}
 	for _, cand := range candidates {
 		f, err := os.Open(cand)
@@ -208,14 +224,15 @@ func ExtractSourceSnippet(filePath string, lineStart int) string {
 // ComputePolicySetVersion uses the Single Policy Registry (`policy.LoadActivePolicies`)
 // so policy.list, policy.evaluate, briefing, docs_graph, and snapshot_receipt always
 // agree 100% on active and superseded policy IDs (fixes B-03, B-10, B-16).
-func ComputePolicySetVersion(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, policyDir string) (string, []string, []string) {
+func ComputePolicySetVersion(ctx context.Context, pool *pgxpool.Pool, tenantID, workspaceID uuid.UUID, policyDir string) (string, []string, []string) {
 	if policyDir == "" {
-		policyDir = resolveMCPPolicyDir("")
+		policyDir = resolveMCPPolicyDirForWorkspace(ctx, pool, workspaceID, "", "")
 	}
-	_, activeIDs, supersededIDs, _ := policy.LoadActivePolicies(ctx, pool, tenantID, policyDir)
-	sum := sha256.Sum256([]byte("active:" + strings.Join(activeIDs, ",") + "|superseded:" + strings.Join(supersededIDs, ",")))
-	ver := "polset-" + hex.EncodeToString(sum[:])[:12]
-	return ver, activeIDs, supersededIDs
+	version, activeIDs, supersededIDs, err := policy.EffectivePolicyFingerprint(ctx, pool, tenantID, workspaceID, policyDir)
+	if err != nil {
+		return "unavailable", nil, nil
+	}
+	return version, activeIDs, supersededIDs
 }
 
 // ComputeSnapshotReceipt builds the unified provenance receipt attached to tool responses.
@@ -231,7 +248,8 @@ func ComputeSnapshotReceipt(ctx context.Context, pool *pgxpool.Pool, tenantID, w
 	if workspaceID == uuid.Nil {
 		workspaceID = uuid.NewSHA1(uuid.NameSpaceOID, []byte(tenantID.String()+":workspace:"+wsName))
 	}
-	polVer, activeIDs, supersededIDs := ComputePolicySetVersion(ctx, pool, tenantID, "")
+	polDir := resolveMCPPolicyDirForWorkspace(ctx, pool, workspaceID, wsName, "")
+	polVer, activeIDs, supersededIDs := ComputePolicySetVersion(ctx, pool, tenantID, workspaceID, polDir)
 
 	var repoCount, entCount int
 	if pool != nil && workspaceID != uuid.Nil {
@@ -283,6 +301,7 @@ func ComputeSnapshotReceipt(ctx context.Context, pool *pgxpool.Pool, tenantID, w
 			}
 		}
 	}
+	bound := sha256.Sum256([]byte("garuda-governance-v1|" + tenantID.String() + "|" + workspaceID.String() + "|" + activeCtx.ReceiptHash + "|" + polVer))
 	headMatchesIndex := recordedCommit == "" || (recordedCommit == activeCtx.CommitShort && recordedDirty == activeCtx.WorktreeDirty)
 
 	return map[string]interface{}{
@@ -298,7 +317,8 @@ func ComputeSnapshotReceipt(ctx context.Context, pool *pgxpool.Pool, tenantID, w
 		"dirty_files_count":         activeCtx.DirtyFilesCount,
 		"dirty_files_hash":          activeCtx.DirtyFilesHash,
 		"graph_fingerprint":         activeCtx.GraphFingerprint,
-		"receipt_hash":              activeCtx.ReceiptHash,
+		"receipt_hash":              hex.EncodeToString(bound[:]),
+		"build_receipt_hash":        activeCtx.ReceiptHash,
 		"policy_set_version":        polVer,
 		"drift_definition_version":  "v2.0-bidirectional-ast-doc",
 		"scope_filter":              "production_only (include_fixtures=false)",
@@ -435,7 +455,12 @@ func QueryCanonicalEntityEdges(ctx context.Context, pool *pgxpool.Pool, workspac
 	}
 
 	outRows, outErr := pool.Query(ctx, `
-		SELECT COALESCE(e.name, c.to_entity_id::text), c.claim_type,
+		SELECT CASE
+		         WHEN COALESCE(e.package, '') <> '' AND COALESCE(e.name, '') <> '' AND POSITION('.' IN e.name) = 0 AND POSITION('/' IN e.name) = 0
+		           THEN regexp_replace(e.package, '^.*/', '') || '.' || e.name
+		         ELSE COALESCE(e.name, c.to_entity_id::text)
+		       END,
+		       c.claim_type,
 		       COALESCE(e.file_path, ''), COALESCE(e.line_start, 0)
 		FROM claims c
 		LEFT JOIN entities e ON e.id = c.to_entity_id
@@ -443,11 +468,13 @@ func QueryCanonicalEntityEdges(ctx context.Context, pool *pgxpool.Pool, workspac
 		ORDER BY c.claim_type ASC, e.name ASC
 	`, workspaceID, entUUID)
 	if outErr == nil {
+		seenOut := make(map[string]bool)
 		for outRows.Next() {
 			var toName, ctype, fpath string
 			var ln int
 			if outRows.Scan(&toName, &ctype, &fpath, &ln) == nil {
 				cleanF := sanitizeMCPFilePath(fpath)
+				seenOut[ctype+"|"+toName] = true
 				outgoing = append(outgoing, CanonicalRelRow{
 					From:      entityName,
 					To:        toName,
@@ -460,6 +487,44 @@ func QueryCanonicalEntityEdges(ctx context.Context, pool *pgxpool.Pool, workspac
 			}
 		}
 		outRows.Close()
+
+		// Also surface file/module-level IMPORTS belonging to the inspected entity's source file.
+		var rawFile string
+		if pool.QueryRow(ctx, `SELECT COALESCE(file_path, '') FROM entities WHERE workspace_id = $1 AND id = $2`, workspaceID, entUUID).Scan(&rawFile) == nil && rawFile != "" {
+			modRows, mErr := pool.Query(ctx, `
+				SELECT COALESCE(t.name, c.to_entity_id::text), c.claim_type,
+				       COALESCE(t.file_path, ''), COALESCE(t.line_start, 0)
+				FROM claims c
+				JOIN entities mod ON mod.id = c.from_entity_id
+				LEFT JOIN entities t ON t.id = c.to_entity_id
+				WHERE c.workspace_id = $1 AND mod.file_path = $2 AND mod.id <> $3 AND c.claim_type = 'IMPORTS'
+				ORDER BY t.name ASC
+			`, workspaceID, rawFile, entUUID)
+			if mErr == nil {
+				for modRows.Next() {
+					var toName, ctype, fpath string
+					var ln int
+					if modRows.Scan(&toName, &ctype, &fpath, &ln) == nil {
+						key := ctype + "|" + toName
+						if seenOut[key] {
+							continue
+						}
+						seenOut[key] = true
+						cleanF := sanitizeMCPFilePath(fpath)
+						outgoing = append(outgoing, CanonicalRelRow{
+							From:      entityName,
+							To:        toName,
+							Type:      ctype,
+							File:      cleanF,
+							Line:      ln,
+							Snippet:   ExtractSourceSnippet(cleanF, ln),
+							Direction: "outgoing",
+						})
+					}
+				}
+				modRows.Close()
+			}
+		}
 	}
 
 	return incoming, outgoing

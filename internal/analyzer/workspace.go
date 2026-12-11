@@ -9,9 +9,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 )
 
 // ModuleDescriptor records the identity, filesystem location, and Go version of a Go module.
@@ -23,10 +25,11 @@ type ModuleDescriptor struct {
 
 // WorkspaceContext indexes all modules and resolvable package import paths across the workspace.
 type WorkspaceContext struct {
-	RootPath     string                       `json:"root_path"`
-	IsGoWork     bool                         `json:"is_go_work"`
-	Modules      map[string]*ModuleDescriptor `json:"modules"`       // Key: ModulePath -> ModuleDescriptor
-	PackageRoots map[string]string            `json:"package_roots"` // Key: Fully-Qualified Import Path -> Directory Path
+	RootPath      string                       `json:"root_path"`
+	IsGoWork      bool                         `json:"is_go_work"`
+	Modules       map[string]*ModuleDescriptor `json:"modules"`                  // Key: ModulePath -> ModuleDescriptor
+	PackageRoots  map[string]string            `json:"package_roots"`            // Key: Fully-Qualified Import Path -> Directory Path
+	ExternalRoots map[string]string            `json:"external_roots,omitempty"` // Key: External ModulePath -> Local Replace / Offline GOMODCACHE Dir
 }
 
 // DiscoverWorkspace scans the given root directory for `go.work` or standalone `go.mod` files
@@ -46,9 +49,10 @@ func DiscoverWorkspace(rootDir string) (*WorkspaceContext, error) {
 	}
 
 	ws := &WorkspaceContext{
-		RootPath:     absRoot,
-		Modules:      make(map[string]*ModuleDescriptor),
-		PackageRoots: make(map[string]string),
+		RootPath:      absRoot,
+		Modules:       make(map[string]*ModuleDescriptor),
+		PackageRoots:  make(map[string]string),
+		ExternalRoots: make(map[string]string),
 	}
 
 	workFilePath := filepath.Join(absRoot, "go.work")
@@ -70,6 +74,8 @@ func DiscoverWorkspace(rootDir string) (*WorkspaceContext, error) {
 	if err := indexWorkspacePackages(ws); err != nil {
 		return nil, fmt.Errorf("failed to index workspace packages: %w", err)
 	}
+
+	indexOfflineExternalModules(ws)
 
 	return ws, nil
 }
@@ -215,4 +221,161 @@ func isIgnoredDir(name string) bool {
 		return true
 	}
 	return false
+}
+
+func resolveGoModCacheDir() string {
+	if c := strings.TrimSpace(os.Getenv("GOMODCACHE")); c != "" {
+		if strings.EqualFold(c, "off") {
+			return ""
+		}
+		return c
+	}
+	if gp := strings.TrimSpace(os.Getenv("GOPATH")); gp != "" {
+		return filepath.Join(filepath.SplitList(gp)[0], "pkg", "mod")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, "go", "pkg", "mod")
+	}
+	return ""
+}
+
+func resolveCachedModuleDir(modCache, modPath, version string) string {
+	if modCache == "" || modPath == "" || version == "" {
+		return ""
+	}
+	escPath, err := module.EscapePath(modPath)
+	if err != nil {
+		return ""
+	}
+	escVer, err := module.EscapeVersion(version)
+	if err != nil {
+		return ""
+	}
+	cand := filepath.Join(modCache, filepath.FromSlash(escPath)+"@"+escVer)
+	if info, err := os.Stat(cand); err == nil && info.IsDir() {
+		return cand
+	}
+	return ""
+}
+
+// indexOfflineExternalModules records existing offline replace targets and
+// exact GOMODCACHE directories declared in each module's go.mod (plus go.work).
+// Missing or uncached dependencies are never fabricated; they remain absent
+// so incomplete type resolution stays explicitly reported.
+func indexOfflineExternalModules(ws *WorkspaceContext) {
+	if ws == nil {
+		return
+	}
+	if ws.ExternalRoots == nil {
+		ws.ExternalRoots = make(map[string]string)
+	}
+	modCache := resolveGoModCacheDir()
+
+	applyGoMod := func(modDir string, mf *modfile.File) {
+		if mf == nil {
+			return
+		}
+		replaced := make(map[string]bool)
+		for _, rep := range mf.Replace {
+			if rep == nil {
+				continue
+			}
+			oldPath := rep.Old.Path
+			if _, isInternal := ws.Modules[oldPath]; isInternal {
+				continue
+			}
+			if rep.New.Version == "" {
+				cand := filepath.FromSlash(rep.New.Path)
+				if !filepath.IsAbs(cand) {
+					cand = filepath.Join(modDir, cand)
+				}
+				cand = filepath.Clean(cand)
+				if info, err := os.Stat(cand); err == nil && info.IsDir() {
+					ws.ExternalRoots[oldPath] = cand
+					replaced[oldPath] = true
+				}
+			} else if cand := resolveCachedModuleDir(modCache, rep.New.Path, rep.New.Version); cand != "" {
+				ws.ExternalRoots[oldPath] = cand
+				replaced[oldPath] = true
+			}
+		}
+		for _, req := range mf.Require {
+			if req == nil {
+				continue
+			}
+			modPath := req.Mod.Path
+			if _, isInternal := ws.Modules[modPath]; isInternal || replaced[modPath] {
+				continue
+			}
+			if _, exists := ws.ExternalRoots[modPath]; exists {
+				continue
+			}
+			if cand := resolveCachedModuleDir(modCache, modPath, req.Mod.Version); cand != "" {
+				ws.ExternalRoots[modPath] = cand
+			}
+		}
+	}
+
+	if ws.IsGoWork {
+		if workData, err := os.ReadFile(filepath.Join(ws.RootPath, "go.work")); err == nil {
+			if wf, err := modfile.ParseWork("go.work", workData, nil); err == nil {
+				for _, rep := range wf.Replace {
+					if rep == nil {
+						continue
+					}
+					if _, isInternal := ws.Modules[rep.Old.Path]; isInternal {
+						continue
+					}
+					if rep.New.Version == "" {
+						cand := filepath.FromSlash(rep.New.Path)
+						if !filepath.IsAbs(cand) {
+							cand = filepath.Join(ws.RootPath, cand)
+						}
+						cand = filepath.Clean(cand)
+						if info, err := os.Stat(cand); err == nil && info.IsDir() {
+							ws.ExternalRoots[rep.Old.Path] = cand
+						}
+					} else if cand := resolveCachedModuleDir(modCache, rep.New.Path, rep.New.Version); cand != "" {
+						ws.ExternalRoots[rep.Old.Path] = cand
+					}
+				}
+			}
+		}
+	}
+
+	// Process modules in deterministic root-first order (shallower RootPath and
+	// root module first, then lexicographical module path) so root go.mod
+	// dependency versions always deterministically win over nested example modules.
+	modNames := make([]string, 0, len(ws.Modules))
+	for name, desc := range ws.Modules {
+		if desc != nil {
+			modNames = append(modNames, name)
+		}
+	}
+	sort.Slice(modNames, func(i, j int) bool {
+		di := ws.Modules[modNames[i]]
+		dj := ws.Modules[modNames[j]]
+		ri := filepath.Clean(di.RootPath) == filepath.Clean(ws.RootPath)
+		rj := filepath.Clean(dj.RootPath) == filepath.Clean(ws.RootPath)
+		if ri != rj {
+			return ri
+		}
+		li := strings.Count(filepath.ToSlash(di.RootPath), "/")
+		lj := strings.Count(filepath.ToSlash(dj.RootPath), "/")
+		if li != lj {
+			return li < lj
+		}
+		return modNames[i] < modNames[j]
+	})
+
+	for _, modName := range modNames {
+		desc := ws.Modules[modName]
+		modBytes, err := os.ReadFile(filepath.Join(desc.RootPath, "go.mod"))
+		if err != nil {
+			continue
+		}
+		if mf, err := modfile.Parse("go.mod", modBytes, nil); err == nil {
+			applyGoMod(desc.RootPath, mf)
+		}
+	}
 }

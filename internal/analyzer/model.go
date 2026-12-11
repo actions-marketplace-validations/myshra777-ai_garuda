@@ -58,6 +58,10 @@ type Entity struct {
 	Methods      []Method   `json:"methods,omitempty"`
 	Signature    string     `json:"signature,omitempty"`
 	Comments     string     `json:"comments,omitempty"`
+	// Generated is true for entities declared in generated code (a "Code
+	// generated ... DO NOT EDIT." header, or a generator file name). They stay
+	// in the graph for type resolution but are left out of hub rankings.
+	Generated bool `json:"generated,omitempty"`
 }
 
 // Field represents a struct field or interface method parameter.
@@ -102,6 +106,7 @@ type Relationship struct {
 	From             string   `json:"from"`
 	To               string   `json:"to"`
 	Type             string   `json:"type"`
+	IsTypeOnly       bool     `json:"is_type_only,omitempty"`
 	Confidence       float64  `json:"confidence,omitempty"`
 	ResolutionStatus string   `json:"resolution_status,omitempty"`
 	ResolutionMethod string   `json:"resolution_method,omitempty"`
@@ -123,16 +128,28 @@ type Stats struct {
 }
 
 // Result is the top-level analysis container.
+// IncrementalStats records cache hit/miss counters and invalidated file scope for R5 benchmarking.
+type IncrementalStats struct {
+	Mode              string   `json:"mode,omitempty"` // full | cached_full | incremental_diff | noop_clean
+	CachedPackages    int      `json:"cached_packages"`
+	ParsedPackages    int      `json:"parsed_packages"`
+	CachedFiles       int      `json:"cached_files"`
+	ParsedFiles       int      `json:"parsed_files"`
+	InvalidatedFiles  []string `json:"invalidated_files,omitempty"`
+}
+
 type Result struct {
-	Entities        []Entity       `json:"entities"`
-	Relationships   []Relationship `json:"relationships"`
-	Fingerprint     string         `json:"fingerprint,omitempty"`
-	AnalyzedAt      time.Time      `json:"analyzed_at"`
-	Package         string         `json:"package,omitempty"`
-	Source          string         `json:"source,omitempty"`
-	Stats           Stats          `json:"stats"`
-	TypeDiagnostics []string       `json:"type_diagnostics,omitempty"`
-	BuildContext    *BuildContext  `json:"build_context,omitempty"`
+	Entities          []Entity          `json:"entities"`
+	Relationships     []Relationship    `json:"relationships"`
+	Fingerprint       string            `json:"fingerprint,omitempty"`
+	AnalyzedAt        time.Time         `json:"analyzed_at"`
+	Package           string            `json:"package,omitempty"`
+	Source            string            `json:"source,omitempty"`
+	Stats             Stats             `json:"stats"`
+	IncrementalStats  *IncrementalStats `json:"incremental_stats,omitempty"`
+	TypeDiagnostics   []string          `json:"type_diagnostics,omitempty"`
+	UnresolvedImports []string          `json:"unresolved_imports,omitempty"`
+	BuildContext      *BuildContext     `json:"build_context,omitempty"`
 }
 
 // RevisionSummary is the lightweight summary stored in canonical revisions.

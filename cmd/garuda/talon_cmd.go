@@ -22,11 +22,14 @@ var (
 	talonWorkspaceFlag     string
 	talonPoliciesDirFlag   string
 	talonTargetFlag        string
+	talonRepoDirFlag       string
 	talonStagedFlag        bool
 	talonDiffFlag          string
 	talonFilesFlag         string
 	talonHookFlag          bool
 	talonFailOnBlockFlag   bool
+	talonFailOnReviewFlag  bool
+	talonCoverageGateFlag  string
 	talonJSONFlag          bool
 	talonMaxRetriesFlag    int
 	talonAutoIndexFlag     bool
@@ -69,7 +72,9 @@ var talonInitCmd = &cobra.Command{
 
 		ctx := context.Background()
 		dbURL := getDBURL()
-		_ = store.Migrate(dbURL, "migrations")
+		if err := store.Migrate(dbURL, "migrations"); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: database migration failed: %v\n", err)
+		}
 		st, err := store.NewPostgresStore(dbURL)
 		if err != nil {
 			return fmt.Errorf("connect store: %w", err)
@@ -187,9 +192,10 @@ var talonContractCmd = &cobra.Command{
 }
 
 var talonBriefCmd = &cobra.Command{
-	Use:   "brief [target_symbol_or_file]",
-	Short: "Emit deterministic pre-flight context, blast radius, and ADR rules before editing",
-	Args:  cobra.MaximumNArgs(1),
+	Use:     "brief [target_symbol_or_file]",
+	Aliases: []string{"pre-edit", "pre_edit"},
+	Short:   "Emit deterministic pre-flight context, blast radius, and ADR rules before editing",
+	Args:    cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		target := talonTargetFlag
 		if len(args) > 0 && target == "" {
@@ -248,11 +254,15 @@ var talonBriefCmd = &cobra.Command{
 }
 
 var talonGuardCmd = &cobra.Command{
-	Use:   "guard [repo_dir]",
-	Short: "Run incremental AST re-indexing + diff-scoped policy & ADR verification + build receipt + self-repair output",
-	Args:  cobra.MaximumNArgs(1),
+	Use:     "guard [repo_dir]",
+	Aliases: []string{"verify-edit", "verify_edit"},
+	Short:   "Run incremental AST re-indexing + diff-scoped policy & ADR verification + build receipt + self-repair output",
+	Args:    cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		repoDir := "."
+		repoDir := strings.TrimSpace(talonRepoDirFlag)
+		if repoDir == "" {
+			repoDir = "."
+		}
 		if len(args) > 0 {
 			repoDir = args[0]
 		}
@@ -270,7 +280,9 @@ var talonGuardCmd = &cobra.Command{
 
 		ctx := context.Background()
 		dbURL := getDBURL()
-		_ = store.Migrate(dbURL, "migrations")
+		if err := store.Migrate(dbURL, "migrations"); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: database migration failed: %v\n", err)
+		}
 		st, err := store.NewPostgresStore(dbURL)
 		if err != nil {
 			return err
@@ -322,9 +334,12 @@ var talonGuardCmd = &cobra.Command{
 				analyzeTargetFlag = talonPlatformFlag
 				analyzeTagsFlag = talonTagsFlag
 				analyzeCGOFlag = cgoVal
-				if !talonJSONFlag && !talonHookFlag {
-					handleAnalyze(absRepo)
+				origStdout := os.Stdout
+				if talonJSONFlag || talonHookFlag {
+					os.Stdout = os.Stderr
 				}
+				handleAnalyze(absRepo)
+				os.Stdout = origStdout
 				incrementalFlag = false
 			}
 		}
@@ -341,6 +356,7 @@ var talonGuardCmd = &cobra.Command{
 			HookMode:      talonHookFlag,
 			BuildTarget:   targetSpec,
 			Matrix:        talonMatrixFlag,
+			CoverageGate:  talonCoverageGateFlag,
 		})
 		if err != nil {
 			return err
@@ -397,12 +413,18 @@ var talonGuardCmd = &cobra.Command{
 				}
 			}
 			fmt.Printf("  OUTCOME:     %s\n", verdict.Outcome)
+			if verdict.CoverageGate != nil && verdict.CoverageGate.Raised {
+				fmt.Printf("  Raised from: %s (%s)\n", verdict.CoverageGate.PolicyOutcome, verdict.CoverageGate.Reason)
+			}
 			if verdict.SelfRepairPrompt != "" {
 				fmt.Println("\n" + verdict.SelfRepairPrompt)
 			}
 		}
 
 		if (talonFailOnBlockFlag || talonHookFlag) && verdict.Outcome == string(policy.DecisionBlock) {
+			os.Exit(2)
+		}
+		if talonFailOnReviewFlag && (verdict.Outcome == string(policy.DecisionBlock) || verdict.Outcome == string(policy.DecisionReview)) {
 			os.Exit(2)
 		}
 		return nil
@@ -417,7 +439,9 @@ var talonRunCmd = &cobra.Command{
 		absRepo, _ := filepath.Abs(".")
 		ctx := context.Background()
 		dbURL := getDBURL()
-		_ = store.Migrate(dbURL, "migrations")
+		if err := store.Migrate(dbURL, "migrations"); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: database migration failed: %v\n", err)
+		}
 		st, err := store.NewPostgresStore(dbURL)
 		if err != nil {
 			return err
@@ -483,6 +507,7 @@ func init() {
 	talonBriefCmd.Flags().StringVar(&talonTargetFlag, "target", "", "Target symbol or file path")
 
 	talonGuardCmd.Flags().BoolVar(&talonStagedFlag, "staged", false, "Check staged git index changes")
+	talonGuardCmd.Flags().StringVar(&talonRepoDirFlag, "repo-dir", "", "Target repository directory (MCP parity with verify_edit)")
 	talonGuardCmd.Flags().StringVar(&talonDiffFlag, "diff", "", "Git revision or range to check")
 	talonGuardCmd.Flags().StringVar(&talonFilesFlag, "files", "", "Comma-separated list of modified files")
 	talonGuardCmd.Flags().StringVar(&talonTagsFlag, "tags", "", "Comma-separated build tags / environment markers")
@@ -494,6 +519,8 @@ func init() {
 	talonGuardCmd.Flags().StringVar(&talonDirtyTreeHashFlag, "dirty-tree-hash", "", "Dirty working tree files hash")
 	talonGuardCmd.Flags().BoolVar(&talonHookFlag, "hook", false, "Run in IDE/Claude hook mode (exits 2 with self-repair prompt on BLOCK)")
 	talonGuardCmd.Flags().BoolVar(&talonFailOnBlockFlag, "fail-on-block", false, "Exit with code 2 when outcome is BLOCK")
+	talonGuardCmd.Flags().BoolVar(&talonFailOnReviewFlag, "fail-on-review", false, "Exit with code 2 when outcome is REVIEW or BLOCK")
+	talonGuardCmd.Flags().StringVar(&talonCoverageGateFlag, "coverage-gate", "", "How evidence coverage affects the outcome: standard (default), strict or report (or set GARUDA_COVERAGE_GATE)")
 	talonGuardCmd.Flags().BoolVar(&talonAutoIndexFlag, "auto-index", true, "Incrementally re-index dirty files before evaluating")
 
 	talonRunCmd.Flags().IntVar(&talonMaxRetriesFlag, "max-retries", 3, "Maximum self-repair attempts before aborting")

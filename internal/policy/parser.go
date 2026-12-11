@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
 
@@ -17,9 +19,13 @@ import (
 // values travel together so callers cannot lose the association
 // between a policy and its source.
 type ParsedPolicy struct {
-	Policy     *Policy
-	SourcePath string
-	SourceHash string
+	Policy           *Policy
+	SourcePath       string
+	SourceHash       string
+	fromFile         bool
+	registryID       uuid.UUID
+	registryHash     string
+	registryRevision time.Time
 }
 
 // ParseFile loads a single .yaml or .yml policy file.
@@ -95,7 +101,7 @@ func ParseDirectory(root string) ([]ParsedPolicy, error) {
 		}
 		if info.IsDir() {
 			base := info.Name()
-			if (strings.HasPrefix(base, ".") && path != root) || base == "vendor" || base == "node_modules" || (base == "templates" && filepath.Clean(path) != filepath.Clean(root)) {
+			if (strings.HasPrefix(base, ".") && path != root) || base == "vendor" || base == "node_modules" || ((base == "templates" || base == "examples") && filepath.Clean(path) != filepath.Clean(root)) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -116,7 +122,7 @@ func ParseDirectory(root string) ([]ParsedPolicy, error) {
 }
 
 func validate(p *Policy) error {
-	if p.ID == "" {
+	if strings.TrimSpace(p.ID) == "" {
 		return fmt.Errorf("policy id is required")
 	}
 	if p.Version == "" {

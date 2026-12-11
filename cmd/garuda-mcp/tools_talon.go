@@ -23,7 +23,7 @@ func (s *MCPServer) handlePromptsList(req MCPRequest) MCPResponse {
 		Result: map[string]interface{}{
 			"prompts": []map[string]interface{}{
 				{
-					"name":        "garuda.architectural_contract",
+					"name":        s.promptName(),
 					"description": "Mandatory Garuda Talon architectural contract, ADR rules, and active policy guardrails for this workspace.",
 					"arguments": []map[string]interface{}{
 						{
@@ -44,6 +44,9 @@ func (s *MCPServer) handlePromptsList(req MCPRequest) MCPResponse {
 }
 
 func (s *MCPServer) handlePromptsGet(req MCPRequest) MCPResponse {
+	if rawName, ok := req.Params["name"].(string); ok && strings.TrimSpace(rawName) != "" && strings.TrimSpace(rawName) != s.promptName() {
+		return s.errorResponse(req.ID, -32602, "Prompt not found: "+rawName)
+	}
 	args, _ := req.Params["arguments"].(map[string]interface{})
 	if args == nil {
 		args = map[string]interface{}{}
@@ -53,7 +56,7 @@ func (s *MCPServer) handlePromptsGet(req MCPRequest) MCPResponse {
 		return s.errorResponse(req.ID, -32000, err.Error())
 	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
-	policyDir := resolveMCPPolicyDir("")
+	policyDir := resolveMCPPolicyDirForWorkspace(context.Background(), s.safePool(), workspaceID, wsName, "")
 
 	contract, err := talon.CompileContract(context.Background(), s.safePool(), tenantID, workspaceID, wsName, policyDir)
 	if err != nil {
@@ -124,7 +127,7 @@ func (s *MCPServer) handleResourcesRead(req MCPRequest) MCPResponse {
 		return s.errorResponse(req.ID, -32000, err.Error())
 	}
 	wsName := s.resolveMCPWorkspaceName(resArgs, workspaceID)
-	policyDir := resolveMCPPolicyDir("")
+	policyDir := resolveMCPPolicyDirForWorkspace(context.Background(), s.safePool(), workspaceID, wsName, "")
 
 	contract, err := talon.CompileContract(context.Background(), s.safePool(), tenantID, workspaceID, wsName, policyDir)
 	if err != nil {
@@ -173,7 +176,7 @@ func (s *MCPServer) handleTalonPreEdit(args map[string]interface{}) (interface{}
 	}
 	includeFixtures := IncludeFixturesRequested(args)
 
-	policyDir := resolveMCPPolicyDir("")
+	policyDir := resolveMCPPolicyDirForWorkspace(context.Background(), s.safePool(), workspaceID, wsName, "")
 	s.markOriented()
 
 	if s.store == nil || s.safePool() == nil {
@@ -231,20 +234,42 @@ func (s *MCPServer) handleTalonVerifyEdit(args map[string]interface{}) (interfac
 	}
 	wsName := s.resolveMCPWorkspaceName(args, workspaceID)
 
-	repoDir, _ := args["repo_dir"].(string)
-	if repoDir == "" || repoDir == "." {
-		repoDir = resolveMCPRepoRoot()
+	absRepo, _ := filepath.Abs(resolveMCPRepoRoot())
+	if raw, _ := args["repo_dir"].(string); strings.TrimSpace(raw) != "" && strings.TrimSpace(raw) != "." {
+		safe, ok := confineToAny(mcpAllowedRoots(), raw)
+		if !ok {
+			return nil, fmt.Errorf("repo_dir %q is outside the directories Garuda may read; add its parent to GARUDA_MCP_ALLOWED_ROOTS", sanitizeMCPFilePath(raw))
+		}
+		absRepo = safe
 	}
-	absRepo, _ := filepath.Abs(repoDir)
+	if real, err := filepath.EvalSymlinks(absRepo); err == nil {
+		absRepo = real
+	}
 
 	staged, _ := args["staged"].(bool)
 	diffRev, _ := args["diff"].(string)
+	diffRev = strings.TrimSpace(diffRev)
+	// A revision is passed to git; one starting with "-" would be read as
+	// an option (for example --output=<file>).
+	if strings.HasPrefix(diffRev, "-") {
+		return nil, fmt.Errorf("diff %q is not a git revision", diffRev)
+	}
 	var explicitFiles []string
 	if rawFiles, ok := args["files"].(string); ok && rawFiles != "" {
 		for _, f := range strings.Split(rawFiles, ",") {
-			if trimmed := strings.TrimSpace(f); trimmed != "" {
-				explicitFiles = append(explicitFiles, trimmed)
+			trimmed := strings.TrimSpace(f)
+			if trimmed == "" {
+				continue
 			}
+			safe, ok := confinePath(absRepo, trimmed)
+			if !ok {
+				return nil, fmt.Errorf("file %q is outside the repository", sanitizeMCPFilePath(trimmed))
+			}
+			rel, err := filepath.Rel(absRepo, safe)
+			if err != nil || !filepath.IsLocal(rel) || strings.Contains(rel, "..") {
+				return nil, fmt.Errorf("file %q is outside the repository", sanitizeMCPFilePath(trimmed))
+			}
+			explicitFiles = append(explicitFiles, filepath.ToSlash(rel))
 		}
 	}
 
@@ -260,16 +285,31 @@ func (s *MCPServer) handleTalonVerifyEdit(args map[string]interface{}) (interfac
 		}
 	}
 
-	policyDir := resolveMCPPolicyDir(filepath.Join(absRepo, "policies"))
+	policyDir := resolveMCPPolicyDirForWorkspace(context.Background(), s.safePool(), workspaceID, wsName, filepath.Join(absRepo, "policies"))
 	s.markOriented()
 
 	if s.store == nil || s.safePool() == nil {
+		coverage := &talon.EvidenceCoverage{
+			Verdict: talon.CoverageInconclusive,
+			Gaps:    []string{"workspace database unavailable"},
+		}
+		mode := talon.CoverageGateMode("")
+		outcome, gate := talon.ApplyCoverageGate("INCONCLUSIVE", coverage, mode)
+		if outcome == "INCONCLUSIVE" {
+			outcome = "REVIEW"
+			gate.EffectiveOutcome = outcome
+			gate.Raised = true
+			gate.Reason = "workspace database unavailable"
+		}
 		return &talon.GuardVerdict{
 			TenantID:           tenantID.String(),
 			Workspace:          wsName,
 			WorkspaceID:        workspaceID.String(),
-			Outcome:            "ALLOW",
-			AgentShouldProceed: true,
+			Outcome:            outcome,
+			PolicyOutcome:      "INCONCLUSIVE",
+			EvidenceCoverage:   coverage,
+			CoverageGate:       gate,
+			AgentShouldProceed: false,
 			SaveToLedger:       saveLedger,
 			TouchedFiles:       []string{},
 			TouchedSymbols:     []string{},

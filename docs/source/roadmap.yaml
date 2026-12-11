@@ -1,9 +1,10 @@
-schema_version: '1.0'
 schema_version: "1.0"
 
 roadmap:
-  current_phase: "P2"
+  current_phase: "P11"
+  next_phase: "P12"
   current_phase_status: "active"
+  updated: "2026-12-04"
 
   strategic_sequence:
     - "Understand one repository"
@@ -43,7 +44,7 @@ roadmap:
 
     P2:
       name: "Go Analyzer"
-      status: "active"
+      status: "complete"
       focus:
         - "AST extraction"
         - "Type extraction"
@@ -62,7 +63,7 @@ roadmap:
 
     P3:
       name: "CLI and Artifacts"
-      status: "next"
+      status: "complete"
       focus:
         - "garuda analyze"
         - "garuda inspect"
@@ -89,7 +90,7 @@ roadmap:
 
     P5:
       name: "Contract Intelligence"
-      status: "planned"
+      status: "active"
       focus:
         - "Ghost dependencies"
         - "Contractual holes"
@@ -101,7 +102,7 @@ roadmap:
 
     P6:
       name: "Company Brain"
-      status: "planned"
+      status: "active"
       focus:
         - "Company summary"
         - "Meeting mode"
@@ -113,7 +114,7 @@ roadmap:
 
     P7:
       name: "Runtime and CI"
-      status: "planned"
+      status: "active"
       focus:
         - "OpenTelemetry integration"
         - "Runtime correlation"
@@ -125,7 +126,7 @@ roadmap:
 
     P8:
       name: "Governance"
-      status: "planned"
+      status: "active"
       focus:
         - "Policies"
         - "Decisions"
@@ -152,6 +153,51 @@ roadmap:
       exit_gate:
         - "Enterprise pilot readiness"
 
+    P10:
+      name: "Connect Anywhere"
+      status: "complete"
+      focus:
+        - "MCP over HTTP: add Garuda to an AI client by URL (garuda-mcp --http)"
+        - "Bearer-token access, local-only by default"
+        - "Command reference for AI agents that use the garuda CLI from a terminal"
+        - "Ingest documents from a folder from the dashboard and MCP, not only the CLI"
+      exit_gate:
+        - "Claude Code, Cursor, Codex and Gemini clients connect to a self-hosted Garuda by URL"
+
+    P11:
+      name: "Change History"
+      status: "active"
+      focus:
+        - "Read a bounded window of git history, updated incrementally"
+        - "For each finding, the commit and date that introduced it"
+        - "When each written rule was first broken, and the trend since"
+        - "Decisions recorded in commit messages and old docs, each linked to its source"
+        - "Author details off by default"
+      exit_gate:
+        - "Findings name the commit that introduced them, checked against git blame"
+
+    P12:
+      name: "Reports and Briefs"
+      status: "active"
+      focus:
+        - "Export an audit as PDF"
+        - "Read PDF documents during docs ingest"
+        - "An onboarding brief for AI agents on first connect: components, risky code, rules, recent decisions"
+        - "Draft ADRs (markdown and YAML) proposed for human approval, never applied automatically"
+      exit_gate:
+        - "A new agent session starts with an accurate brief of the repository"
+
+    P13:
+      name: "PR Change Brief & Service Ownership"
+      status: "complete"
+      focus:
+        - "services.yaml service catalog with CODEOWNERS fallback"
+        - "Cycle-safe reverse AST tracer to HTTP, CLI, and service entrypoints"
+        - "PR Change Brief across CLI (garuda pr-brief), MCP (garuda.pr_brief), Dashboard (view-review), and GitHub Actions"
+        - "Idempotent PR comment upsert with optional branded garuda[bot] GitHub App token"
+      exit_gate:
+        - "Every PR shows impacted services, reverse call paths to entrypoints, and owners to notify"
+
   deferred:
     - "Unlimited repositories"
     - "Every programming language"
@@ -169,7 +215,7 @@ roadmap:
 
     - name: "Contractual Hole Detection"
       horizon: "MVP+"
-      status: "planned"
+      status: "active"
 
     - name: "Knowledge Drift Detection"
       horizon: "MVP+"
@@ -177,7 +223,7 @@ roadmap:
 
     - name: "Static Runtime Reconciliation"
       horizon: "post-MVP"
-      status: "planned"
+      status: "active"
 
     - name: "Cryptographic Time Travel"
       horizon: "post-MVP"

@@ -234,7 +234,15 @@ func TestBug14_SynthesizeRulebookEmptyWorkspaceAndProposedFilename(t *testing.T)
 	if em["status"] != "INSUFFICIENT_DATA" {
 		t.Errorf("expected status='INSUFFICIENT_DATA' on empty workspace, got %v", em["status"])
 	}
-	jsonText := mustJSON(em)
+	// The Merkle hash covers the generation time, so it is random hex and
+	// contains "142" now and then; leave it out of the leak check.
+	checked := make(map[string]interface{}, len(em))
+	for k, v := range em {
+		if k != "merkle_hash" {
+			checked[k] = v
+		}
+	}
+	jsonText := mustJSON(checked)
 	if strings.Contains(jsonText, "ComputeOpsRetention") || strings.Contains(jsonText, "142") {
 		t.Errorf("empty workspace rulebook leaked fixture data: %s", jsonText)
 	}
@@ -419,5 +427,17 @@ func TestClaudeAudit_NewToolsWorkCleanly(t *testing.T) {
 	im := ingRes.(map[string]interface{})
 	if im["claims_extracted"] != 0 {
 		t.Errorf("expected claims_extracted=0 on empty isolated workspace, got %v", im["claims_extracted"])
+	}
+}
+
+func TestTalonVerificationWithoutDatabaseCannotAllow(t *testing.T) {
+	for _, tc := range []struct{ mode, outcome string }{{"standard", "REVIEW"}, {"strict", "BLOCK"}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Setenv("GARUDA_COVERAGE_GATE", tc.mode)
+			_, result := callToolJSON(t, &MCPServer{}, "garuda.talon_verify_edit", map[string]interface{}{"workspace": "default"})
+			if result["outcome"] != tc.outcome || result["agent_should_proceed"] != false {
+				t.Fatalf("missing database returned %v", result)
+			}
+		})
 	}
 }

@@ -124,6 +124,31 @@ func CompileContract(
 	workspaceName, policyDir string,
 ) (*WorkspaceContract, error) {
 	policyDir = resolveTalonPolicyDir(policyDir)
+	cacheKey := ""
+	if !analyzer.CacheDisabled() {
+		stamps := computeWorkspaceGovernanceStamps(ctx, pool, tenantID, workspaceID, policyDir)
+		cacheKey = sha256Hex(stamps.ContractStamp + "|" + workspaceName)
+		if cached, ok := loadCachedContract(cacheKey); ok {
+			return cached, nil
+		}
+	}
+	c, err := compileContractUncached(ctx, pool, tenantID, workspaceID, workspaceName, policyDir)
+	if err != nil {
+		return nil, err
+	}
+	if cacheKey != "" {
+		storeCachedContract(cacheKey, c)
+	}
+	return c, nil
+}
+
+func compileContractUncached(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	tenantID, workspaceID uuid.UUID,
+	workspaceName, policyDir string,
+) (*WorkspaceContract, error) {
+	policyDir = resolveTalonPolicyDir(policyDir)
 	repoDir := "."
 	if policyDir != "" {
 		repoDir = filepath.Dir(policyDir)
@@ -179,21 +204,13 @@ func CompileContract(
 			SELECT e.id::text, e.name, e.kind, COALESCE(e.package, ''), COALESCE(e.file_path, ''),
 			       COUNT(c.id)::int AS inbound
 			FROM entities e
-			JOIN claims c ON c.to_entity_id = e.id AND c.workspace_id = e.workspace_id
+			JOIN claims c ON c.to_entity_id = e.id AND c.workspace_id = e.workspace_id`+store.FromProductionCodeSQL("c")+`
 			WHERE e.workspace_id = $1
-			  AND e.kind NOT IN ('external', 'package', 'file', 'module')
-			  AND COALESCE(e.file_path, '') NOT ILIKE '%fixture%'
-			  AND COALESCE(e.file_path, '') NOT ILIKE '%/testdata/%'
-			  AND COALESCE(e.file_path, '') NOT ILIKE '%active_contradictions%'
-			  AND COALESCE(e.file_path, '') NOT ILIKE '%garuda-bench%'
-			  AND COALESCE(e.file_path, '') NOT ILIKE '%docs_src%'
-			  AND COALESCE(e.file_path, '') NOT ILIKE '%conftest%'
-			  AND COALESCE(e.file_path, '') NOT ILIKE '%/tests/%'
+			  AND e.kind NOT IN ('external', 'package', 'file', 'module')`+store.AnchoredEntityScopeSQL("e.file_path", "e.package", "e.workspace_id")+`
+			  AND COALESCE(e.file_path, '') !~* '/(tests?|garuda-validation)/'
 			  AND COALESCE(e.file_path, '') NOT ILIKE '%_test.go'
-			  AND COALESCE(e.file_path, '') NOT ILIKE '%garuda-validation%'
-			  AND COALESCE(e.package, '') NOT ILIKE '%conftest%'
 			  AND COALESCE(e.package, '') NOT ILIKE 'sqlmodel%'
-			  AND COALESCE(e.package, '') NOT ILIKE 'tests.%'
+			  AND COALESCE(e.package, '') NOT ILIKE 'tests.%'`+store.ProductionCodeSQL("e")+`
 			GROUP BY e.id, e.name, e.kind, e.package, e.file_path
 			ORDER BY inbound DESC, e.name ASC
 			LIMIT 10
@@ -221,7 +238,7 @@ func CompileContract(
 			return nil, fmt.Errorf("compile contract: access policy path %s: %w", policyDir, statErr)
 		}
 	}
-	activePolicies, _, _, err := policy.LoadActivePolicies(ctx, pool, tenantID, policyDir)
+	activePolicies, _, _, err := policy.LoadActivePolicies(ctx, pool, tenantID, workspaceID, policyDir)
 	if err != nil {
 		return nil, fmt.Errorf("compile contract: %w", err)
 	}
@@ -261,7 +278,8 @@ func RenderContractMarkdown(c *WorkspaceContract) string {
 	b.WriteString("1. **BEFORE editing any file or symbol**: Call MCP tool `garuda.talon_pre_edit` with the target file or symbol name to inspect its callers, layer boundaries, and ADR rules.\n")
 	b.WriteString("2. **WHILE writing code**: Respect all `MUST` / `MUST_NOT` ADR rules and YAML architectural policies listed below.\n")
 	b.WriteString("3. **IMMEDIATELY AFTER editing any file**: Call MCP tool `garuda.talon_verify_edit` to verify 0 net-new policy & ADR violations.\n")
-	b.WriteString("4. **ON `BLOCK` VERDICT**: Follow the `self_repair_instructions` in the verdict immediately and re-run `garuda.talon_verify_edit` until `ALLOW` is returned.\n\n")
+	b.WriteString("4. **ON `BLOCK` VERDICT**: Follow the `self_repair_instructions` in the verdict immediately and re-run `garuda.talon_verify_edit` until `ALLOW` is returned.\n")
+	b.WriteString("5. **NO MCP TOOLS?** Run the same checks from a terminal with JSON output: see `.garuda/CLI_CONTRACT.md`.\n\n")
 
 	b.WriteString("## 2. Active Declarative Policy Guardrails\n\n")
 	if len(c.Policies) == 0 {
@@ -353,6 +371,7 @@ func InstallHooks(
 		return nil, fmt.Errorf("write %s: %w", contractPath, err)
 	}
 	summary.ContractPath = contractPath
+	_ = os.WriteFile(filepath.Join(garudaDir, "CLI_CONTRACT.md"), []byte(RenderCLIContract(workspaceName)), 0644)
 
 	cursorRulesDir := filepath.Join(absRoot, ".cursor", "rules")
 	_ = os.MkdirAll(cursorRulesDir, 0755)
@@ -559,6 +578,23 @@ func BuildPreEditBriefingWithOpts(
 		return brief, nil
 	}
 
+	// A file the team's rules say no change may touch is refused before
+	// the edit, not only caught after it.
+	if pool != nil && strings.ContainsAny(target, "/.") {
+		if pv, pErr := knowledge.ProtectedPathViolations(ctx, pool, tenantID, workspaceID, []string{target}); pErr == nil {
+			for _, v := range pv {
+				brief.Violations = append(brief.Violations, v.Message())
+				if v.Advisory {
+					if brief.PolicyDecision == "ALLOW" {
+						brief.PolicyDecision = "REVIEW"
+					}
+					continue
+				}
+				brief.PolicyDecision = "BLOCK"
+			}
+		}
+	}
+
 	var matchedLang string
 	if pool != nil && workspaceID != uuid.Nil {
 		scopeSQL := store.ProductionEntityScopeSQL
@@ -613,11 +649,15 @@ func BuildPreEditBriefingWithOpts(
 	}
 
 	if matchedLang == "" {
-		if strings.HasSuffix(strings.ToLower(target), ".py") {
+		lower := strings.ToLower(target)
+		switch {
+		case strings.HasSuffix(lower, ".py"):
 			matchedLang = "python"
-		} else if strings.HasSuffix(strings.ToLower(target), ".ts") || strings.HasSuffix(strings.ToLower(target), ".tsx") {
+		case strings.HasSuffix(lower, ".ts"), strings.HasSuffix(lower, ".tsx"):
 			matchedLang = "typescript"
-		} else {
+		case strings.HasSuffix(lower, ".js"), strings.HasSuffix(lower, ".jsx"), strings.HasSuffix(lower, ".mjs"), strings.HasSuffix(lower, ".cjs"):
+			matchedLang = "javascript"
+		default:
 			matchedLang = "go"
 		}
 	}
@@ -632,7 +672,7 @@ func BuildPreEditBriefingWithOpts(
 	}
 
 	if st != nil && len(brief.MatchedEntities) > 0 {
-		if idx, idxErr := st.BuildImpactIndex(ctx, workspaceID); idxErr == nil {
+		if idx, idxErr := BuildImpactIndexCached(ctx, st, tenantID, workspaceID); idxErr == nil {
 			seen := make(map[string]impact.SeverityLevel)
 			for _, me := range brief.MatchedEntities {
 				br := impact.ComputeBlastRadius(idx, me.ID, impact.BlastRadiusConfig{
@@ -696,25 +736,32 @@ type GuardOptions struct {
 	HookMode      bool
 	BuildTarget   *analyzer.BuildTargetSpec
 	Matrix        bool
+	// CoverageGate is "standard" (default), "strict" or "report"; empty
+	// reads GARUDA_COVERAGE_GATE. See ApplyCoverageGate.
+	CoverageGate string
 }
 
 // GuardVerdict is the structured outcome of `garuda talon guard` or `garuda.talon_verify_edit` (BUG-17 & B-13).
 type GuardVerdict struct {
-	TenantID                string                           `json:"tenant_id"`
-	Workspace               string                           `json:"workspace"`
-	WorkspaceID             string                           `json:"workspace_id"`
-	Outcome                 string                           `json:"outcome"`
-	AgentShouldProceed      bool                             `json:"agent_should_proceed"`
-	SaveToLedger            bool                             `json:"save_to_ledger"`
-	SideEffects             []string                         `json:"side_effects"`
-	TouchedFiles            []string                         `json:"touched_files"`
-	TouchedSymbols          []string                         `json:"touched_symbols"`
-	TouchedPackages         []string                         `json:"touched_packages"`
-	BlastRadiusAffected     int                              `json:"blast_radius_affected"`
-	BySeverity              map[string]int                   `json:"by_severity"`
-	NetNewViolationsCount   int                              `json:"net_new_violations_count"`
-	BaselineViolationsCount int                              `json:"baseline_violations_count"`
-	ADRContradictionsCount  int                              `json:"adr_contradictions_count"`
+	TenantID                string         `json:"tenant_id"`
+	Workspace               string         `json:"workspace"`
+	WorkspaceID             string         `json:"workspace_id"`
+	Outcome                 string         `json:"outcome"`
+	AgentShouldProceed      bool           `json:"agent_should_proceed"`
+	SaveToLedger            bool           `json:"save_to_ledger"`
+	SideEffects             []string       `json:"side_effects"`
+	TouchedFiles            []string       `json:"touched_files"`
+	TouchedSymbols          []string       `json:"touched_symbols"`
+	TouchedPackages         []string       `json:"touched_packages"`
+	BlastRadiusAffected     int            `json:"blast_radius_affected"`
+	BySeverity              map[string]int `json:"by_severity"`
+	NetNewViolationsCount   int            `json:"net_new_violations_count"`
+	BaselineViolationsCount int            `json:"baseline_violations_count"`
+	ADRContradictionsCount  int            `json:"adr_contradictions_count"`
+	// ProtectedPathViolations are changed files the team's own rules say
+	// no change may touch ("Never edit `sdk/python/` directly"). A rule
+	// from an instruction file or ADR blocks; one from a skill is advisory.
+	ProtectedPathViolations []knowledge.PathViolation        `json:"protected_path_violations,omitempty"`
 	BaselineID              string                           `json:"baseline_id"`
 	Violations              []string                         `json:"violations"`
 	BaselineViolations      []string                         `json:"baseline_violations"`
@@ -729,7 +776,11 @@ type GuardVerdict struct {
 	// An ALLOW with PARTIAL or INCONCLUSIVE coverage means "nothing found in
 	// what was analyzed", not "safe".
 	EvidenceCoverage *EvidenceCoverage `json:"evidence_coverage,omitempty"`
-	DurationMs       int64             `json:"duration_ms"`
+	// PolicyOutcome is the decision from policies alone; Outcome is the
+	// effective decision after the coverage gate, which every surface uses.
+	PolicyOutcome string        `json:"policy_outcome"`
+	CoverageGate  *CoverageGate `json:"coverage_gate,omitempty"`
+	DurationMs    int64         `json:"duration_ms"`
 }
 
 func RunGuard(
@@ -766,9 +817,23 @@ func RunGuard(
 	}
 
 	mode, deltas, deltaErr := diff.CollectGitDeltas(absRepo, opts.Staged, opts.DiffRev, opts.ExplicitFiles)
+	guardCacheKey := ""
+	if !opts.SaveLedger && !opts.Matrix && deltaErr == nil && !analyzer.CacheDisabled() {
+		guardCacheKey = computeGuardCacheKey(ctx, pool, tenantID, workspaceID, absRepo, policyDir, opts, mode, deltas, activeBuildCtx)
+		if cachedVerdict, ok := loadCachedGuardVerdict(guardCacheKey); ok {
+			cachedVerdict.DurationMs = time.Since(start).Milliseconds()
+			return cachedVerdict, nil
+		}
+	}
+
 	var diffRes *diff.TargetResolution
-	if pool != nil {
-		diffRes, _ = diff.ResolveTouchedEntities(ctx, pool, workspaceID, absRepo, mode, opts.DiffRev, deltas)
+	if pool != nil && deltaErr == nil {
+		var resolveErr error
+		diffRes, resolveErr = diff.ResolveTouchedEntities(ctx, pool, workspaceID, absRepo, mode, opts.DiffRev, deltas)
+		if resolveErr != nil {
+			deltaErr = resolveErr
+			diffRes = nil
+		}
 	}
 
 	sevMap := map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
@@ -776,7 +841,7 @@ func RunGuard(
 	graphAvailable := diffRes != nil
 
 	if st != nil && diffRes != nil && len(diffRes.TouchedEntities) > 0 {
-		idx, idxErr := st.BuildImpactIndex(ctx, workspaceID)
+		idx, idxErr := BuildImpactIndexCached(ctx, st, tenantID, workspaceID)
 		if idxErr != nil {
 			graphAvailable = false
 		} else {
@@ -822,6 +887,7 @@ func RunGuard(
 		scopeFilter = &policy.DiffScopeFilter{
 			TouchedEntityIDs: entMap,
 			TouchedPackages:  pkgMap,
+			AddedImports:     diff.AddedImportSet(diffRes),
 			OnlyNetNew:       true,
 		}
 	}
@@ -834,20 +900,38 @@ func RunGuard(
 
 	if pool != nil && workspaceID != uuid.Nil {
 		ke := knowledge.NewEvaluator(pool)
-		_, _, _ = ke.EvaluateWorkspace(ctx, tenantID, workspaceID)
+		if opts.NetNewOnly && diffRes != nil {
+			ruleScope := &knowledge.DiffScope{AddedImports: diffRes.AddedImports, ChangedLines: map[string][]knowledge.LineSpan{}}
+			for _, d := range diffRes.Deltas {
+				for _, h := range d.Hunks {
+					ruleScope.ChangedLines[d.FilePath] = append(ruleScope.ChangedLines[d.FilePath], knowledge.LineSpan{Start: h.Start, End: h.End})
+				}
+			}
+			for _, te := range diffRes.TouchedEntities {
+				if te.ExactHunk && te.ID != uuid.Nil {
+					ruleScope.TouchedEntityIDs = append(ruleScope.TouchedEntityIDs, te.ID)
+				}
+			}
+			ke.WithDiffScope(ruleScope)
+		}
+		kStats, _, _ := ke.EvaluateWorkspace(ctx, tenantID, workspaceID)
 		rows, rErr := pool.Query(ctx, `
-			SELECT matched_entity_id, COALESCE(document_title, 'ADR'), subject, modality, predicate, object, COALESCE(contradiction_reason, '')
+			SELECT id, matched_entity_id, COALESCE(document_title, 'ADR'), subject, modality, predicate, object, COALESCE(contradiction_reason, '')
 			FROM document_claims
 			WHERE tenant_id = $1 AND workspace_id = $2 AND status = 'CONTRADICTED'
 		`, tenantID, workspaceID)
 		if rErr == nil {
 			for rows.Next() {
+				var claimID uuid.UUID
 				var matchedID *uuid.UUID
 				var doc, subj, mod, pred, obj, rsn string
-				if rows.Scan(&matchedID, &doc, &subj, &mod, &pred, &obj, &rsn) == nil {
+				if rows.Scan(&claimID, &matchedID, &doc, &subj, &mod, &pred, &obj, &rsn) == nil {
 					isNetNew := !opts.NetNewOnly
 					if opts.NetNewOnly {
-						if matchedID != nil && scopeFilter != nil && scopeFilter.MatchesEntity(*matchedID, "") {
+						if diffRes != nil && kStats != nil {
+							// The evaluator knows which rules this diff breaks.
+							isNetNew = kStats.NetNewClaimIDs[claimID]
+						} else if matchedID != nil && scopeFilter != nil && scopeFilter.MatchesEntity(*matchedID, "") {
 							isNetNew = true
 						} else if touchedNames[subj] || touchedNames[obj] {
 							isNetNew = true
@@ -865,6 +949,29 @@ func RunGuard(
 				}
 			}
 			rows.Close()
+		}
+	}
+
+	// Protected paths: checked against the changed files themselves, so
+	// they hold even where the code graph cannot see the change (generated
+	// SDKs, migrations, config).
+	var pathViolations []knowledge.PathViolation
+	advisoryPaths := 0
+	if pool != nil && deltaErr == nil && len(deltas) > 0 {
+		changed := make([]string, 0, len(deltas))
+		for _, d := range deltas {
+			changed = append(changed, d.FilePath)
+		}
+		pathViolations, _ = knowledge.ProtectedPathViolations(ctx, pool, tenantID, workspaceID, changed)
+		for _, v := range pathViolations {
+			violations = append(violations, v.Message())
+			if v.Advisory {
+				advisoryPaths++
+				repairs = append(repairs, fmt.Sprintf("Review the change to %s: the skill in %s says not to touch `%s`.", v.File, v.DocumentPath, v.Pattern))
+				continue
+			}
+			adrContradictions++
+			repairs = append(repairs, fmt.Sprintf("Revert the change to %s: %s (line %d) says no change may modify `%s`. Change the source it is generated from instead.", v.File, v.DocumentPath, v.DocumentLine, v.Pattern))
 		}
 	}
 
@@ -908,6 +1015,8 @@ func RunGuard(
 	outcome := string(runRes.FinalDecision)
 	if adrContradictions > 0 {
 		outcome = string(policy.DecisionBlock)
+	} else if advisoryPaths > 0 && (outcome == string(policy.DecisionAllow) || outcome == string(policy.DecisionWarn) || outcome == "") {
+		outcome = string(policy.DecisionReview)
 	}
 
 	var matrixResults []MatrixTargetVerdict
@@ -941,6 +1050,7 @@ func RunGuard(
 		NetNewViolationsCount:   runRes.NetNewViolationsCount + adrContradictions,
 		BaselineViolationsCount: len(baselineViolations),
 		ADRContradictionsCount:  adrContradictions,
+		ProtectedPathViolations: pathViolations,
 		BaselineID:              baselineID,
 		Violations:              violations,
 		BaselineViolations:      baselineViolations,
@@ -982,6 +1092,19 @@ func RunGuard(
 	}
 	verdict.EvidenceCoverage = ComputeEvidenceCoverage(covIn)
 
+	// The effective decision accounts for what Garuda could not see: an
+	// ALLOW on a change it could not analyze is not passed through.
+	verdict.PolicyOutcome = verdict.Outcome
+	effective, gate := ApplyCoverageGate(verdict.Outcome, verdict.EvidenceCoverage, CoverageGateMode(opts.CoverageGate))
+	verdict.CoverageGate = gate
+	if gate.Raised {
+		outcome = effective
+		verdict.Outcome = effective
+		verdict.AgentShouldProceed = false
+		verdict.SelfRepairInstructions = append(verdict.SelfRepairInstructions,
+			"Coverage: "+gate.Reason+". Re-index (`garuda analyze . --incremental --save`) and check again, or ask a person to review the change.")
+	}
+
 	if outcome == string(policy.DecisionBlock) {
 		verdict.SelfRepairPrompt = BuildSelfRepairPrompt(verdict)
 	}
@@ -1001,6 +1124,9 @@ func RunGuard(
 		_ = os.WriteFile(filepath.Join(garudaDir, "LAST_DECISION.env"), []byte(envLines), 0644)
 	}
 
+	if guardCacheKey != "" && deltaErr == nil {
+		storeCachedGuardVerdict(guardCacheKey, verdict)
+	}
 	return verdict, nil
 }
 

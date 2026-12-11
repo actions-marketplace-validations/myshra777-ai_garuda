@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,6 +46,7 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 
 	fset := token.NewFileSet()
 	imp := NewMultiModuleImporter(fset, ws)
+	imp.SetBuildContext(goBuildCtx)
 
 	result := &Result{
 		Source:        ws.RootPath,
@@ -69,7 +71,11 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 	}
 	sort.Strings(sortedPkgPaths)
 
-	var packagesToParse []string
+	rawHashes := make(map[string][]byte, len(sortedPkgPaths))
+	rawImports := make(map[string][]string, len(sortedPkgPaths))
+	manifestDigest := computeWorkspaceManifestHash(ws)
+	buildSuffix := fmt.Sprintf("|%s|%s/%s|cgo=%t|tags=%s",
+		filepath.Clean(ws.RootPath), buildCtx.TargetOS, buildCtx.TargetArch, buildCtx.CGOEnabled, strings.Join(buildCtx.BuildTags, ","))
 
 	for _, pkgPath := range sortedPkgPaths {
 		dirPath := ws.PackageRoots[pkgPath]
@@ -77,12 +83,64 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 		if err != nil {
 			return nil, fmt.Errorf("failed to compute tree hash for %s: %w", pkgPath, err)
 		}
-		// Mix build context into package cache hash so cached packages never leak across GOOS/GOARCH/BuildTags
-		pkgCtxHasher := sha256.New()
-		pkgCtxHasher.Write(rawTreeHash)
-		pkgCtxHasher.Write(fmt.Appendf(nil, "|%s/%s|cgo=%t|tags=%s",
-			buildCtx.TargetOS, buildCtx.TargetArch, buildCtx.CGOEnabled, strings.Join(buildCtx.BuildTags, ",")))
-		treeHash := pkgCtxHasher.Sum(nil)
+		rawHashes[pkgPath] = rawTreeHash
+		rawImports[pkgPath] = scanLocalGoPackageImports(dirPath, &goBuildCtx, ws)
+	}
+
+	// Compute deterministic, dependency-aware composite hashes so editing package B
+	// automatically invalidates every package A importing B (handles signatures,
+	// shared interfaces, moved symbols, and changed imports).
+	compositeMemo := make(map[string][]byte, len(sortedPkgPaths))
+	visiting := make(map[string]bool, len(sortedPkgPaths))
+	var computeCompositeHash func(pkgPath string) []byte
+	computeCompositeHash = func(pkgPath string) []byte {
+		if h, ok := compositeMemo[pkgPath]; ok {
+			return h
+		}
+		if visiting[pkgPath] {
+			return rawHashes[pkgPath]
+		}
+		visiting[pkgPath] = true
+		defer delete(visiting, pkgPath)
+
+		h := sha256.New()
+		h.Write(rawHashes[pkgPath])
+		h.Write(manifestDigest)
+		h.Write([]byte(buildSuffix))
+		deps := append([]string(nil), rawImports[pkgPath]...)
+		sort.Strings(deps)
+		for _, dep := range deps {
+			h.Write([]byte("|dep:" + dep + ":"))
+			if _, exists := rawHashes[dep]; exists {
+				h.Write(computeCompositeHash(dep))
+			}
+		}
+		sum := h.Sum(nil)
+		compositeMemo[pkgPath] = sum
+		return sum
+	}
+
+	var packagesToParse []string
+	cachedActiveFiles := 0
+	cachedPackages := 0
+	parsedPackages := 0
+	cachedPkgImports := make(map[string]map[string]bool)
+	cachedTyped := make(map[string]bool)
+	var cachedUnresolved []string
+	var invalidatedFiles []string
+	// Type and syntax errors are recorded, not fatal: the graph is built
+	// from what parsed, and AnalysisComplete reports that it is partial.
+	typeErrors := 0
+	var typeDiagnostics []string
+	const maxRecordedDiagnostics = 25
+
+	skippedCount := 0
+	var skippedSample []string
+	generatedFiles := make(map[string]bool)
+	const maxSkippedSample = 12
+
+	for _, pkgPath := range sortedPkgPaths {
+		treeHash := computeCompositeHash(pkgPath)
 		packageHashes[pkgPath] = treeHash
 
 		repoHasher.Write(fmt.Appendf(nil, "%s:%x:", pkgPath, treeHash))
@@ -90,21 +148,44 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 		var cacheHit bool
 		if opts.Cache != nil {
 			cached, hit, err := opts.Cache.GetPackage(ctx, opts.TenantID, pkgPath, treeHash)
-			if err == nil && hit && cached != nil {
+			if err == nil && hit && cached != nil && cached.ActiveFiles > 0 {
+				cachedPackages++
+				cachedActiveFiles += cached.ActiveFiles
 				result.Entities = append(result.Entities, cached.Entities...)
 				result.Relationships = append(result.Relationships, cached.Relationships...)
+				if len(cached.PackageImports) > 0 {
+					impSet := make(map[string]bool, len(cached.PackageImports))
+					for _, im := range cached.PackageImports {
+						impSet[im] = true
+					}
+					cachedPkgImports[pkgPath] = impSet
+				}
+				if cached.Typed {
+					cachedTyped[pkgPath] = true
+				}
+				typeErrors += cached.TypeErrors
+				for _, td := range cached.TypeDiagnostics {
+					if len(typeDiagnostics) < maxRecordedDiagnostics {
+						typeDiagnostics = append(typeDiagnostics, td)
+					}
+				}
+				cachedUnresolved = append(cachedUnresolved, cached.UnresolvedImports...)
+				for _, gf := range cached.GeneratedFiles {
+					generatedFiles[gf] = true
+				}
 				cacheHit = true
 			}
 		}
 
 		if !cacheHit {
+			parsedPackages++
 			packagesToParse = append(packagesToParse, pkgPath)
 		}
 	}
 
-	skippedCount := 0
-	var skippedSample []string
-	const maxSkippedSample = 12
+	// Bind exact manifest and transitive workspace hashes into MultiModuleImporter
+	// so gcexportdata caching invalidates accurately across edits and go.mod/go.work updates.
+	imp.SetLocalCompositeHashes(manifestDigest, packageHashes)
 
 	for _, pkgPath := range packagesToParse {
 		dirPath := ws.PackageRoots[pkgPath]
@@ -144,9 +225,24 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 
 			fileAst, err := parser.ParseFile(fset, filePath, content, parser.ParseComments)
 			if err != nil {
-				return nil, fmt.Errorf("failed to parse file %s: %w", filePath, err)
+				// One file the parser rejects (for example syntax newer than
+				// the Go version Garuda was built with, such as methods with
+				// type parameters) must not stop the whole repository. The
+				// parser recovers and returns the rest of the file; keep it
+				// and record the error. A file it cannot recover is skipped.
+				typeErrors++
+				if len(typeDiagnostics) < maxRecordedDiagnostics {
+					typeDiagnostics = append(typeDiagnostics, "syntax: "+err.Error())
+				}
+				if fileAst == nil || fileAst.Name == nil {
+					continue
+				}
 			}
 			parsedFiles = append(parsedFiles, fileAst)
+			invalidatedFiles = append(invalidatedFiles, filePath)
+			if ast.IsGenerated(fileAst) || IsGeneratedPath(filePath) {
+				generatedFiles[filePath] = true
+			}
 			result.Stats.Files++
 		}
 
@@ -157,16 +253,12 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 
 	// Graph fingerprint is derived deterministically from build context and package tree hashes (identical across cold & warm cached runs)
 	result.Fingerprint = fmt.Sprintf("%x", repoHasher.Sum(nil))
-	buildCtx.ActiveFilesCount = result.Stats.Files
+	buildCtx.ActiveFilesCount = result.Stats.Files + cachedActiveFiles
 	buildCtx.SkippedByBuildTagsCount = skippedCount
 	buildCtx.SkippedFilesSample = skippedSample
 	buildCtx.GraphFingerprint = result.Fingerprint
 	buildCtx.ReceiptHash = buildCtx.ComputeReceiptHash()
 	buildCtx.ReproduceCommand = buildCtx.FormatReproduceCommand(opts.WorkspaceName)
-
-	typeErrors := 0
-	var typeDiagnostics []string
-	const maxRecordedDiagnostics = 25
 
 	type checkedPkg struct {
 		pkgPath  string
@@ -218,23 +310,67 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 	}
 
 	// Pass 2: Extract relationships across all packages now that result.Entities is complete
+	methodKeys := workspaceMethodKeys(result.Entities)
+	parsedPkgImports := packageImports(packageFiles)
 	for _, cp := range checkedPkgs {
-		pkgRels := extractWorkspaceRelationships(fset, cp.pkgPath, cp.files, cp.pkg, cp.info, result.Entities)
+		prevErrs := typeErrors
+		prevDiagLen := len(typeDiagnostics)
+		pkgRels := extractWorkspaceRelationships(fset, cp.pkgPath, cp.files, cp.pkg, cp.info, result.Entities, methodKeys)
 		result.Relationships = append(result.Relationships, pkgRels...)
 
 		if opts.Cache != nil {
+			var impList []string
+			for impPath := range parsedPkgImports[cp.pkgPath] {
+				impList = append(impList, impPath)
+			}
+			sort.Strings(impList)
+			var genList []string
+			for _, f := range cp.files {
+				fname := fset.File(f.Pos()).Name()
+				if generatedFiles[fname] {
+					genList = append(genList, fname)
+				}
+			}
 			_ = opts.Cache.PutPackage(ctx, opts.TenantID, cp.pkgPath, packageHashes[cp.pkgPath], CachedPackageData{
-				Entities:      cp.entities,
-				Relationships: pkgRels,
+				ActiveFiles:     len(cp.files),
+				Entities:        cp.entities,
+				Relationships:   pkgRels,
+				PackageImports:  impList,
+				GeneratedFiles:  genList,
+				Typed:           cp.info != nil,
+				TypeErrors:      typeErrors - prevErrs,
+				TypeDiagnostics: append([]string(nil), typeDiagnostics[prevDiagLen:]...),
 			})
 		}
 	}
 
 	// Pass 3: Cross-package structural interface & struct embedding satisfaction fallback (deduplicated against existing edges)
-	implRels := deriveWorkspaceInterfaceImplementations(result.Entities, result.Relationships)
+	mergedPkgImports := make(map[string]map[string]bool, len(cachedPkgImports)+len(parsedPkgImports))
+	for k, v := range cachedPkgImports {
+		mergedPkgImports[k] = v
+	}
+	for k, v := range parsedPkgImports {
+		mergedPkgImports[k] = v
+	}
+	typedPkgs := make(map[string]bool, len(checkedPkgs)+len(cachedTyped))
+	for k, v := range cachedTyped {
+		typedPkgs[k] = v
+	}
+	for _, cp := range checkedPkgs {
+		if cp.info != nil {
+			typedPkgs[cp.pkgPath] = true
+		}
+	}
+	implRels := deriveWorkspaceInterfaceImplementations(result.Entities, result.Relationships, mergedPkgImports, typedPkgs)
 	result.Relationships = append(result.Relationships, implRels...)
 	embedRels := deriveWorkspaceStructEmbeddings(result.Entities, result.Relationships)
-	result.Relationships = append(result.Relationships, embedRels...)
+	result.Relationships = DeduplicateRelationships(append(result.Relationships, embedRels...))
+
+	for i := range result.Entities {
+		if generatedFiles[result.Entities[i].File] || IsGeneratedPath(result.Entities[i].File) {
+			result.Entities[i].Generated = true
+		}
+	}
 
 	result.Stats.Packages = len(sortedPkgPaths)
 	for _, e := range result.Entities {
@@ -247,16 +383,180 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 			result.Stats.Functions++
 		}
 	}
+	unresolvedSet := map[string]bool{}
+	for _, u := range imp.UnresolvedImports() {
+		unresolvedSet[u] = true
+	}
+	for _, u := range cachedUnresolved {
+		unresolvedSet[u] = true
+	}
+	unresolved := make([]string, 0, len(unresolvedSet))
+	for u := range unresolvedSet {
+		unresolved = append(unresolved, u)
+	}
+	sort.Strings(unresolved)
+	typeErrors += imp.ExternalTypeErrors()
 	result.Stats.TypeErrors = typeErrors
-	result.Stats.AnalysisComplete = (typeErrors == 0)
+	result.Stats.AnalysisComplete = (typeErrors == 0 && len(unresolved) == 0)
 	result.TypeDiagnostics = typeDiagnostics
+	result.UnresolvedImports = unresolved
+	result.IncrementalStats = &IncrementalStats{
+		CachedPackages:   cachedPackages,
+		ParsedPackages:   parsedPackages,
+		CachedFiles:      cachedActiveFiles,
+		ParsedFiles:      result.Stats.Files,
+		InvalidatedFiles: invalidatedFiles,
+	}
 
 	return result, nil
 }
 
+func computeWorkspaceManifestHash(ws *WorkspaceContext) []byte {
+	h := sha256.New()
+	var modPaths []string
+	if ws != nil {
+		for p := range ws.Modules {
+			modPaths = append(modPaths, p)
+		}
+	}
+	sort.Strings(modPaths)
+	for _, mp := range modPaths {
+		desc := ws.Modules[mp]
+		if desc == nil {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(desc.RootPath, "go.mod")); err == nil {
+			h.Write([]byte("go.mod:" + mp + ":"))
+			h.Write(b)
+		}
+	}
+	if ws != nil && ws.IsGoWork {
+		if b, err := os.ReadFile(filepath.Join(ws.RootPath, "go.work")); err == nil {
+			h.Write([]byte("go.work:"))
+			h.Write(b)
+		}
+	}
+	return h.Sum(nil)
+}
+
+func scanLocalGoPackageImports(dirPath string, goBuildCtx interface {
+	MatchFile(string, string) (bool, error)
+}, ws *WorkspaceContext) []string {
+	entries, err := os.ReadDir(dirPath)
+	if err != nil || ws == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		if match, mErr := goBuildCtx.MatchFile(dirPath, entry.Name()); mErr == nil && !match {
+			continue
+		}
+		f, pErr := parser.ParseFile(fset, filepath.Join(dirPath, entry.Name()), nil, parser.ImportsOnly)
+		if pErr != nil || f == nil {
+			continue
+		}
+		for _, impSpec := range f.Imports {
+			p := strings.Trim(impSpec.Path.Value, `"`)
+			if _, ok := ws.PackageRoots[p]; ok {
+				seen[p] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// signatureUsesPackage reports whether any method of iface takes or returns
+// a named type declared in pkgPath.
+func signatureUsesPackage(iface *types.Interface, pkgPath string) bool {
+	var mentions func(t types.Type, depth int) bool
+	mentions = func(t types.Type, depth int) bool {
+		if t == nil || depth > 4 {
+			return false
+		}
+		switch x := t.(type) {
+		case *types.Named:
+			if x.Obj().Pkg() != nil && x.Obj().Pkg().Path() == pkgPath {
+				return true
+			}
+			if args := x.TypeArgs(); args != nil {
+				for i := 0; i < args.Len(); i++ {
+					if mentions(args.At(i), depth+1) {
+						return true
+					}
+				}
+			}
+		case *types.Alias:
+			return mentions(types.Unalias(x), depth+1)
+		case *types.Pointer:
+			return mentions(x.Elem(), depth+1)
+		case *types.Slice:
+			return mentions(x.Elem(), depth+1)
+		case *types.Array:
+			return mentions(x.Elem(), depth+1)
+		case *types.Map:
+			return mentions(x.Key(), depth+1) || mentions(x.Elem(), depth+1)
+		case *types.Chan:
+			return mentions(x.Elem(), depth+1)
+		case *types.Signature:
+			for _, tup := range []*types.Tuple{x.Params(), x.Results()} {
+				for i := 0; i < tup.Len(); i++ {
+					if mentions(tup.At(i).Type(), depth+1) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	for i := 0; i < iface.NumMethods(); i++ {
+		if mentions(iface.Method(i).Type(), 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// packageImports maps each parsed package to the import paths its files use.
+func packageImports(packageFiles map[string][]*ast.File) map[string]map[string]bool {
+	out := make(map[string]map[string]bool, len(packageFiles))
+	for pkgPath, files := range packageFiles {
+		set := make(map[string]bool)
+		for _, f := range files {
+			for _, im := range f.Imports {
+				if p, err := strconv.Unquote(im.Path.Value); err == nil {
+					set[p] = true
+				}
+			}
+		}
+		out[pkgPath] = set
+	}
+	return out
+}
+
 // deriveWorkspaceInterfaceImplementations computes structural IMPLEMENTS edges
 // across workspace structs and interfaces when not already emitted by go/types.
-func deriveWorkspaceInterfaceImplementations(allEntities []Entity, existing []Relationship) []Relationship {
+//
+// It matches method names only, so it pairs a struct with an interface only
+// when the struct's package is the interface's package or imports it, as the
+// go/types pass does. Without that, every type with a Validate method
+// "implemented" every one-method Validate interface in the module: on
+// openmeter an unexported interface in api/v3/filters had 1,070 implementers
+// across the repository and ranked among its riskiest code. A package whose
+// imports are unknown (served from the cache) keeps the old behaviour.
+//
+// Packages the type checker handled (typed) are skipped: the go/types pass
+// has already decided for them, including leaving out interfaces the
+// package never names.
+func deriveWorkspaceInterfaceImplementations(allEntities []Entity, existing []Relationship, imports map[string]map[string]bool, typed map[string]bool) []Relationship {
 	var interfaces []Entity
 	var structs []Entity
 	methodsByStruct := make(map[string]map[string]bool)
@@ -299,6 +599,14 @@ func deriveWorkspaceInterfaceImplementations(allEntities []Entity, existing []Re
 			if st.Name == iface.Name && st.Package == iface.Package {
 				continue
 			}
+			if typed[st.Package] {
+				continue
+			}
+			if st.Package != iface.Package {
+				if imps, known := imports[st.Package]; known && !imps[iface.Package] {
+					continue
+				}
+			}
 			allMatch := true
 			for _, m := range iface.Methods {
 				if !stMethods[m.Name] {
@@ -318,9 +626,9 @@ func deriveWorkspaceInterfaceImplementations(allEntities []Entity, existing []Re
 					From:             fromQ,
 					To:               toQ,
 					Type:             string(RelImplements),
-					Confidence:       1.0,
+					Confidence:       0.9,
 					ResolutionStatus: "RESOLVED",
-					ResolutionMethod: "GO_TYPES",
+					ResolutionMethod: "HEURISTIC",
 					EpistemicClass:   "OBSERVATION",
 					Evidence: Evidence{
 						File:      st.File,
@@ -469,6 +777,7 @@ func evidenceAt(fset *token.FileSet, pos, end token.Pos) Evidence {
 
 func extractWorkspaceEntities(fset *token.FileSet, pkgPath string, files []*ast.File, pkg *types.Package, info *types.Info) []Entity {
 	var entities []Entity
+	initNames := buildInitNames(fset, files)
 
 	for _, file := range files {
 		for _, decl := range file.Decls {
@@ -566,7 +875,7 @@ func extractWorkspaceEntities(fset *token.FileSet, pkgPath string, files []*ast.
 				}
 
 			case *ast.FuncDecl:
-				funcName := d.Name.Name
+				funcName := goFuncEntityName(fset, d, initNames)
 				var receiver string
 				kind := KindFunction
 
@@ -600,10 +909,28 @@ func extractWorkspaceEntities(fset *token.FileSet, pkgPath string, files []*ast.
 	return entities
 }
 
-func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []*ast.File, pkg *types.Package, info *types.Info, allEntities []Entity) []Relationship {
+func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []*ast.File, pkg *types.Package, info *types.Info, allEntities []Entity, methodKeys map[string]bool) []Relationship {
 	var rels []Relationship
+	initNames := buildInitNames(fset, files)
 
 	idx := buildEvidenceIndex(fset, files, info)
+
+	// Type names this package refers to. A type implements an interface of
+	// another package for the purposes of the graph only when its package
+	// names that interface (`var _ models.Validator = (*X)(nil)`, a field, a
+	// parameter), or when the interface's methods take or return that
+	// package's own types (Process(tx contracts.Transaction), which nothing
+	// matches by accident). Go satisfies interfaces structurally, so on
+	// openmeter every type with a Validate() error method "implemented" each
+	// of five one-method Validate interfaces, 330 to 1,236 types apiece.
+	usedTypeNames := make(map[*types.TypeName]bool)
+	if info != nil {
+		for _, obj := range info.Uses {
+			if tn, ok := obj.(*types.TypeName); ok {
+				usedTypeNames[tn] = true
+			}
+		}
+	}
 
 	// ─── 1. IMPORTS edges ───
 	for _, file := range files {
@@ -633,7 +960,7 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 					recv := types.ExprString(node.Recv.List[0].Type)
 					currentCaller = fmt.Sprintf("%s.%s.%s", pkgPath, recv, node.Name.Name)
 				} else {
-					currentCaller = fmt.Sprintf("%s.%s", pkgPath, node.Name.Name)
+					currentCaller = fmt.Sprintf("%s.%s", pkgPath, goFuncEntityName(fset, node, initNames))
 				}
 				return true
 
@@ -649,7 +976,7 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 					}
 					rels = append(rels, Relationship{
 						From:             currentCaller,
-						To:               fmt.Sprintf("%s.%s", obj.Pkg().Path(), obj.Name()),
+						To:               callTarget(obj, methodKeys),
 						Type:             string(RelCalls),
 						Confidence:       1.0,
 						ResolutionStatus: "RESOLVED",
@@ -659,7 +986,29 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 					})
 				case *ast.Ident:
 					obj, exists := info.Uses[fun]
-					if !exists || obj == nil || obj.Pkg() == nil {
+					if !exists || obj == nil {
+						return true
+					}
+					// panic and recover are builtins (no package), so they were
+					// never recorded and a rule like "never use panic in
+					// non-test code" could not be checked. Record them as calls
+					// to builtin.panic / builtin.recover.
+					if b, isBuiltin := obj.(*types.Builtin); isBuiltin {
+						if name := b.Name(); name == "panic" || name == "recover" {
+							rels = append(rels, Relationship{
+								From:             currentCaller,
+								To:               "builtin." + name,
+								Type:             string(RelCalls),
+								Confidence:       1.0,
+								ResolutionStatus: "RESOLVED",
+								ResolutionMethod: "GO_TYPES",
+								EpistemicClass:   "OBSERVATION",
+								Evidence:         evidenceAt(fset, node.Pos(), node.End()),
+							})
+						}
+						return true
+					}
+					if obj.Pkg() == nil {
 						return true
 					}
 					if _, isFunc := obj.(*types.Func); !isFunc {
@@ -686,8 +1035,13 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 	if pkg != nil && pkg.Scope() != nil {
 		scope := pkg.Scope()
 		for _, name := range scope.Names() {
-			obj := scope.Lookup(name)
-			if obj == nil {
+			// Only type declarations. A constant or variable of a named type
+			// (const ActionTypeStartStepRun ActionType = ...) has the type's
+			// methods too, and was recorded as defining them and implementing
+			// its interfaces: hatchet's unexported enums.validator interface
+			// showed 397 "implementers", 330 of them constants.
+			obj, isType := scope.Lookup(name).(*types.TypeName)
+			if !isType || obj == nil {
 				continue
 			}
 			namedType, ok := obj.Type().(*types.Named)
@@ -709,7 +1063,7 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 				}
 				rels = append(rels, Relationship{
 					From:             fmt.Sprintf("%s.%s", pkgPath, name),
-					To:               fmt.Sprintf("%s.%s", pkgPath, m.Name()),
+					To:               callTarget(m, methodKeys),
 					Type:             string(RelDefines),
 					Confidence:       0.90,
 					ResolutionStatus: "RESOLVED",
@@ -778,19 +1132,45 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 					continue
 				}
 				iface, ok := ifaceNamed.Underlying().(*types.Interface)
+				if ok && target.Package != "" && target.Package != pkgPath && info != nil &&
+					!usedTypeNames[ifaceNamed.Obj()] && !signatureUsesPackage(iface, target.Package) {
+					continue
+				}
 				if !ok {
 					continue
 				}
 				iface.Complete()
+				// An interface whose method set is empty, or that embeds a type
+				// the type checker could not resolve, says nothing about who
+				// implements it.
+				if iface.NumMethods() == 0 || interfaceEmbedsInvalid(iface) {
+					continue
+				}
 
-				if types.Implements(namedType, iface) || types.Implements(types.NewPointer(namedType), iface) {
+				implements := false
+				method := "GO_TYPES"
+				confidence := 1.0
+				if structEmbedsInvalid(namedType) {
+					// go/types treats an unresolved embedded field (a dependency
+					// it could not import) as satisfying every interface, so a
+					// gRPC stream wrapper "implemented" a Pebble reader. Count
+					// only methods the type declares itself.
+					implements = declaresAllMethods(namedType, iface)
+					// A name match on declared methods, not a type check:
+					// HEURISTIC is the honest (and schema-allowed) label.
+					method = "HEURISTIC"
+					confidence = 0.9
+				} else {
+					implements = types.Implements(namedType, iface) || types.Implements(types.NewPointer(namedType), iface)
+				}
+				if implements {
 					rels = append(rels, Relationship{
 						From:             fmt.Sprintf("%s.%s", pkgPath, name),
 						To:               fmt.Sprintf("%s.%s", target.Package, target.Name),
 						Type:             string(RelImplements),
-						Confidence:       1.0,
+						Confidence:       confidence,
 						ResolutionStatus: "RESOLVED",
-						ResolutionMethod: "GO_TYPES",
+						ResolutionMethod: method,
 						EpistemicClass:   "OBSERVATION",
 						Evidence:         srcEvidence,
 					})
@@ -836,7 +1216,7 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 			if !ok || fd.Body == nil {
 				return true
 			}
-			funcName := fd.Name.Name
+			from := declKey(fset, pkgPath, fd, initNames)
 			ast.Inspect(fd.Body, func(inner ast.Node) bool {
 				cl, ok := inner.(*ast.CompositeLit)
 				if !ok || cl.Type == nil {
@@ -847,7 +1227,7 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 					return true
 				}
 				rels = append(rels, Relationship{
-					From:             fmt.Sprintf("%s.%s", pkgPath, funcName),
+					From:             from,
 					To:               qname,
 					Type:             string(RelReferences),
 					Confidence:       0.90,
@@ -862,6 +1242,74 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 		})
 	}
 
+	// ─── 5b. REFERENCES from uses that are not calls ───
+	// A function passed as a value (router.GET("/health", healthCheckHandler)),
+	// a method value (go p.run), a type named in a method signature, a
+	// conversion or a variable declaration, and package-level variables
+	// (var registry = []handler{...}) are uses too. Without them such code
+	// was listed as unreferenced.
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			for _, u := range refUnits(fset, pkgPath, decl, initNames) {
+				from, roots := u.from, u.roots
+				callFuns := map[*ast.Ident]bool{}
+				for _, root := range roots {
+					ast.Inspect(root, func(n ast.Node) bool {
+						if call, ok := n.(*ast.CallExpr); ok {
+							switch fun := call.Fun.(type) {
+							case *ast.Ident:
+								callFuns[fun] = true
+							case *ast.SelectorExpr:
+								callFuns[fun.Sel] = true
+							}
+						}
+						return true
+					})
+				}
+				for _, root := range roots {
+					ast.Inspect(root, func(n ast.Node) bool {
+						id, ok := n.(*ast.Ident)
+						if !ok || callFuns[id] {
+							return true
+						}
+						obj := info.Uses[id]
+						// Only uses of the workspace's own code: library types such
+						// as context.Context would add an edge to most functions.
+						if obj == nil || obj.Pkg() == nil || !methodKeys["pkg:"+obj.Pkg().Path()] {
+							return true
+						}
+						var to string
+						switch o := obj.(type) {
+						case *types.TypeName:
+							if _, isParam := o.Type().(*types.TypeParam); isParam {
+								return true
+							}
+							to = o.Pkg().Path() + "." + o.Name()
+						case *types.Func:
+							to = callTarget(o, methodKeys)
+						default:
+							return true
+						}
+						if to == from {
+							return true
+						}
+						rels = append(rels, Relationship{
+							From:             from,
+							To:               to,
+							Type:             string(RelReferences),
+							Confidence:       1.0,
+							ResolutionStatus: "RESOLVED",
+							ResolutionMethod: "GO_TYPES",
+							EpistemicClass:   "OBSERVATION",
+							Evidence:         evidenceAt(fset, id.Pos(), id.End()),
+						})
+						return true
+					})
+				}
+			}
+		}
+	}
+
 	// ─── 6. Deduplicate by (From, To, Type) ───
 	seen := map[string]bool{}
 	deduped := rels[:0]
@@ -874,6 +1322,123 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 		deduped = append(deduped, r)
 	}
 	return deduped
+}
+
+// refUnit is one declaration whose non-call uses are recorded: the entity
+// key they come from and the syntax to scan.
+type refUnit struct {
+	from  string
+	roots []ast.Node
+}
+
+// refUnits splits a declaration into the parts whose uses are recorded. A
+// function or method is scanned without its receiver (a method naming its
+// own type is not a use). Each type declaration is its own source, so a
+// struct field or interface method that names a type counts as a use of it
+// (blnk: the database.balance interface and model.Account's fields use
+// model.Balance). Package-level var/const come from the package.
+func refUnits(fset *token.FileSet, pkgPath string, decl ast.Decl, initNames map[*ast.FuncDecl]string) []refUnit {
+	switch d := decl.(type) {
+	case *ast.FuncDecl:
+		u := refUnit{from: declKey(fset, pkgPath, d, initNames), roots: []ast.Node{d.Type}}
+		if d.Body != nil {
+			u.roots = append(u.roots, d.Body)
+		}
+		return []refUnit{u}
+	case *ast.GenDecl:
+		switch d.Tok {
+		case token.VAR, token.CONST:
+			return []refUnit{{from: pkgPath, roots: []ast.Node{d}}}
+		case token.TYPE:
+			var units []refUnit
+			for _, spec := range d.Specs {
+				if ts, ok := spec.(*ast.TypeSpec); ok {
+					units = append(units, refUnit{from: pkgPath + "." + ts.Name.Name, roots: []ast.Node{ts.Type}})
+				}
+			}
+			return units
+		}
+	}
+	return nil
+}
+
+// declKey is the entity key of a function or method declaration, the same
+// "<package>.<name>" / "<package>.<receiver>.<name>" the CALLS pass uses.
+// Package-level init() functions use goFuncEntityName, exactly as the entity
+// and CALLS passes do; otherwise their REFERENCES hang off "<pkg>.init",
+// which no longer names an entity, and are dropped on save.
+func declKey(fset *token.FileSet, pkgPath string, fd *ast.FuncDecl, initNames map[*ast.FuncDecl]string) string {
+	if fd.Recv != nil && len(fd.Recv.List) > 0 {
+		return fmt.Sprintf("%s.%s.%s", pkgPath, types.ExprString(fd.Recv.List[0].Type), fd.Name.Name)
+	}
+	return fmt.Sprintf("%s.%s", pkgPath, goFuncEntityName(fset, fd, initNames))
+}
+
+// workspaceMethodKeys indexes the workspace's methods as
+// "<package>.<receiver>.<name>", the key the caller side and the store use.
+// It also holds "pkg:<package>" for every analysed package.
+func workspaceMethodKeys(entities []Entity) map[string]bool {
+	keys := make(map[string]bool)
+	for _, e := range entities {
+		if e.Package != "" {
+			keys["pkg:"+e.Package] = true
+		}
+		if e.Kind == KindMethod && e.ReceiverType != "" {
+			keys[e.Package+"."+e.ReceiverType+"."+e.Name] = true
+		}
+	}
+	return keys
+}
+
+// callTarget names the entity a call resolves to. A call to a method of a
+// workspace type names the receiver too: two types in one package often
+// have methods with the same name (Start, run, Close), and "<package>.run"
+// sent every call to whichever was stored last. Functions, interface
+// methods and methods outside the workspace keep "<package>.<name>".
+func callTarget(obj types.Object, methodKeys map[string]bool) string {
+	plain := fmt.Sprintf("%s.%s", obj.Pkg().Path(), obj.Name())
+	fn, ok := obj.(*types.Func)
+	if !ok {
+		return plain
+	}
+	sig, ok := fn.Origin().Type().(*types.Signature)
+	if !ok || sig.Recv() == nil {
+		return plain
+	}
+	for _, recv := range receiverSpellings(sig.Recv().Type()) {
+		key := obj.Pkg().Path() + "." + recv + "." + obj.Name()
+		if methodKeys[key] {
+			return key
+		}
+	}
+	return plain
+}
+
+// receiverSpellings returns how a method's receiver may be written in its
+// declaration ("*T", "T", "*T[K, V]"), matching types.ExprString of the
+// receiver expression that names the method entity.
+func receiverSpellings(t types.Type) []string {
+	ptr := false
+	if p, ok := t.(*types.Pointer); ok {
+		ptr = true
+		t = p.Elem()
+	}
+	named, ok := t.(*types.Named)
+	if !ok {
+		return nil
+	}
+	name := named.Obj().Name()
+	if tps := named.TypeParams(); tps != nil && tps.Len() > 0 {
+		params := make([]string, tps.Len())
+		for i := range params {
+			params[i] = tps.At(i).Obj().Name()
+		}
+		name += "[" + strings.Join(params, ", ") + "]"
+	}
+	if ptr {
+		return []string{"*" + name, name}
+	}
+	return []string{name, "*" + name}
 }
 
 func emitReferencesForType(pkgPath, funcName string, t types.Type, evidence Evidence, seen map[string]bool, rels *[]Relationship) {
@@ -947,4 +1512,111 @@ func extractCompositeLitTypeName(expr ast.Expr, info *types.Info) string {
 		return ""
 	}
 	return named.Obj().Pkg().Path() + "." + named.Obj().Name()
+}
+
+// isInvalidType reports whether t is the type checker's placeholder for a
+// type it could not resolve (for example from a dependency it could not
+// import).
+func isInvalidType(t types.Type) bool {
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	b, ok := t.(*types.Basic)
+	return ok && b.Kind() == types.Invalid
+}
+
+// structEmbedsInvalid reports whether a named struct embeds a field whose
+// type could not be resolved. Its full method set is then unknown.
+func structEmbedsInvalid(named *types.Named) bool {
+	st, ok := named.Underlying().(*types.Struct)
+	if !ok {
+		return false
+	}
+	for i := 0; i < st.NumFields(); i++ {
+		f := st.Field(i)
+		if f.Embedded() && isInvalidType(f.Type()) {
+			return true
+		}
+	}
+	return false
+}
+
+// interfaceEmbedsInvalid reports whether an interface embeds a type that
+// could not be resolved, so its method set is incomplete.
+func interfaceEmbedsInvalid(iface *types.Interface) bool {
+	for i := 0; i < iface.NumEmbeddeds(); i++ {
+		if isInvalidType(iface.EmbeddedType(i)) {
+			return true
+		}
+	}
+	return false
+}
+
+// declaresAllMethods reports whether named declares, on itself or its
+// pointer, a method of every name in iface. Used when promoted methods are
+// unknown; names only, since signatures may involve unresolved types.
+func declaresAllMethods(named *types.Named, iface *types.Interface) bool {
+	declared := make(map[string]bool, named.NumMethods())
+	for i := 0; i < named.NumMethods(); i++ {
+		declared[named.Method(i).Name()] = true
+	}
+	for i := 0; i < iface.NumMethods(); i++ {
+		if !declared[iface.Method(i).Name()] {
+			return false
+		}
+	}
+	return true
+}
+
+// buildInitNames assigns a stable, line-independent name (`init@<file>#<N>`)
+// to every package-level init() declaration across a package's AST files,
+// numbered 1..N in declaration order within each file. Unlike line numbers,
+// ordinal numbering does not churn when imports or comments above init() move.
+func buildInitNames(fset *token.FileSet, files []*ast.File) map[*ast.FuncDecl]string {
+	initNames := make(map[*ast.FuncDecl]string)
+	countsByFile := make(map[string]int)
+	for _, file := range files {
+		if file == nil {
+			continue
+		}
+		for _, decl := range file.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd == nil || fd.Name == nil {
+				continue
+			}
+			if (fd.Recv == nil || len(fd.Recv.List) == 0) && fd.Name.Name == "init" {
+				base := "init.go"
+				if fset != nil {
+					if pos := fset.Position(fd.Pos()); pos.Filename != "" {
+						base = filepath.Base(pos.Filename)
+					}
+				}
+				countsByFile[base]++
+				initNames[fd] = fmt.Sprintf("init@%s#%d", base, countsByFile[base])
+			}
+		}
+	}
+	return initNames
+}
+
+// goFuncEntityName returns the canonical function name for a Go FuncDecl.
+// Package-level init() functions are disambiguated by file basename + ordinal
+// (`init@<file>#<N>`) via initNames so entity IDs stay stable across line edits.
+func goFuncEntityName(fset *token.FileSet, fd *ast.FuncDecl, initNames map[*ast.FuncDecl]string) string {
+	if fd == nil || fd.Name == nil {
+		return ""
+	}
+	if (fd.Recv == nil || len(fd.Recv.List) == 0) && fd.Name.Name == "init" {
+		if initNames != nil {
+			if name, ok := initNames[fd]; ok && name != "" {
+				return name
+			}
+		}
+		if fset != nil {
+			if pos := fset.Position(fd.Pos()); pos.Filename != "" {
+				return fmt.Sprintf("init@%s#1", filepath.Base(pos.Filename))
+			}
+		}
+	}
+	return fd.Name.Name
 }

@@ -55,12 +55,24 @@ var policyListCmd = &cobra.Command{
 
 		tenantID := getTenantID()
 
+		workspace, _ := cmd.Flags().GetString("workspace")
+		if workspace == "" {
+			workspace = os.Getenv("GARUDA_WORKSPACE")
+		}
+		if workspace == "" {
+			workspace = "default"
+		}
+		workspaceID, err := store.ResolveWorkspaceID(cmd.Context(), pool, tenantID, workspace)
+		if err != nil {
+			return fmt.Errorf("resolve workspace %q: %w", workspace, err)
+		}
+
 		rows, err := pool.Query(context.Background(), `
 			SELECT id, statement, scope_domain, scope_system, actor, status, created_at
 			FROM policies
-			WHERE tenant_id = $1
+			WHERE tenant_id = $1 AND (NOT workspace_local OR workspace_id = $2)
 			ORDER BY created_at DESC
-		`, tenantID)
+		`, tenantID, workspaceID)
 		if err != nil {
 			return fmt.Errorf("query policies: %w", err)
 		}
@@ -151,15 +163,16 @@ var policyValidateCmd = &cobra.Command{
 // ─────────────────────────────────────────────────────────────────────────────
 
 var (
-	policyWorkspaceFlag string
-	policySubjectKind   string
-	policySubjectID     string
-	policyActorFlag     string
-	policyJSONFlag      bool
-	policyFailOnBlock   bool
-	policyTagsFlag      string
-	policyTargetFlag    string
-	policyCGOFlag       bool
+	policyWorkspaceFlag  string
+	policySubjectKind    string
+	policySubjectID      string
+	policyActorFlag      string
+	policyJSONFlag       bool
+	policyFailOnBlock    bool
+	policyTagsFlag       string
+	policyTargetFlag     string
+	policyCGOFlag        bool
+	policyReactivateFlag bool
 )
 
 var policyEvaluateCmd = &cobra.Command{
@@ -194,8 +207,8 @@ var policyEvaluateCmd = &cobra.Command{
 		if actor == "" {
 			actor = "cli-operator"
 		}
-		if policyReconcileFlag && !policySaveFlag {
-			return fmt.Errorf("--reconcile requires --save; both are write operations and must be explicit")
+		if (policyReconcileFlag || policyReactivateFlag) && !policySaveFlag {
+			return fmt.Errorf("--reconcile and --reactivate require --save; both are write operations and must be explicit")
 		}
 		cgoChanged := cmd.Flags().Changed("cgo") || os.Getenv("CGO_ENABLED") != ""
 		cgoVal := policyCGOFlag
@@ -212,6 +225,7 @@ var policyEvaluateCmd = &cobra.Command{
 			policy.RunOptions{
 				DryRun:      !policySaveFlag,
 				Reconcile:   policyReconcileFlag,
+				Reactivate:  policyReactivateFlag,
 				BuildTarget: targetSpec,
 			})
 		if err != nil {
@@ -481,9 +495,12 @@ func init() {
 	policyEvaluateCmd.Flags().BoolVar(&policyFailOnBlock, "fail-on-block", false, "Exit non-zero if any policy returns BLOCK")
 	policyEvaluateCmd.Flags().BoolVar(&policyReconcileFlag, "reconcile", false,
 		"Mark active policies not present in <dir> as superseded. Off by default; a test directory evaluated against a production workspace would otherwise supersede production policies. Requires --save.")
+	policyEvaluateCmd.Flags().BoolVar(&policyReactivateFlag, "reactivate", false,
+		"Explicitly reactivate retired workspace-local policies present in <dir>. Requires --save.")
 	policyEvaluateCmd.Flags().BoolVarP(&policySaveFlag, "save", "s", false,
 		"Persist evaluations and anchor decisions to the Merkle ledger. Off by default; without --save, policy evaluate is a preview.")
 
+	policyListCmd.Flags().StringP("workspace", "w", "", "Workspace name (default: GARUDA_WORKSPACE env)")
 	policyCmd.AddCommand(policyListCmd)
 	policyCmd.AddCommand(policyValidateCmd)
 	policyCmd.AddCommand(policyEvaluateCmd)

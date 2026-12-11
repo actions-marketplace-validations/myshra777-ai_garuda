@@ -30,7 +30,15 @@ const (
 	PredicateExposes    Predicate = "EXPOSES"
 	PredicateIdempotent Predicate = "IDEMPOTENT"
 	PredicateDependsOn  Predicate = "DEPENDS_ON"
+	PredicateImports    Predicate = "IMPORTS"
+	// PredicateModifies is a change rule: "no change may modify these
+	// paths". It is checked against a diff, not against the code graph.
+	PredicateModifies Predicate = "MODIFIES"
 )
+
+// SubjectAnyCode is the subject of a rule that applies to all production code,
+// such as "Do not call `slog.Default()`" in an AGENTS.md file.
+const SubjectAnyCode = "*"
 
 // ProvenanceClass tracks how the claim was obtained.
 type ProvenanceClass string

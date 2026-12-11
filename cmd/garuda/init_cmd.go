@@ -78,6 +78,9 @@ func resolveSmartEmail(flagVal string) string {
 	if v := strings.TrimSpace(os.Getenv("GARUDA_EMAIL")); v != "" {
 		return v
 	}
+	if v := strings.TrimSpace(os.Getenv("GARUDA_OWNER_EMAIL")); v != "" {
+		return v
+	}
 	if out, err := exec.Command("git", "config", "user.email").Output(); err == nil {
 		if email := strings.TrimSpace(string(out)); email != "" && strings.Contains(email, "@") {
 			return email
@@ -236,38 +239,22 @@ var initCmd = &cobra.Command{
 
 		// 5. Seed Owner Account dynamically
 		if email != "" && len(password) >= 8 {
-			if hash, hErr := auth.HashPassword(password); hErr == nil {
-				fullName := email
-				if out, gErr := exec.Command("git", "config", "user.name").Output(); gErr == nil {
-					if gn := strings.TrimSpace(string(out)); gn != "" {
-						fullName = gn
-					}
-				} else if at := strings.IndexByte(email, '@'); at > 0 {
-					fullName = email[:at]
-				}
-				user, _, sErr := pgStore.SignupUser(ctx, email, hash, fullName)
-				var userID string
-				if sErr == nil && user != nil {
-					userID = user.ID
-				} else if existing, gErr := pgStore.GetUserByEmail(ctx, email); gErr == nil && existing != nil {
-					userID = existing.ID
-				}
-				if userID != "" {
-					_, _ = pool.Exec(ctx, `
-						INSERT INTO tenant_members (user_id, tenant_id, role, created_at)
-						VALUES ($1, $2, 'owner', NOW())
-						ON CONFLICT (user_id, tenant_id) DO NOTHING
-					`, userID, tenant.CanonicalID)
-					_, _ = pool.Exec(ctx, `
-						INSERT INTO workspace_members (user_id, workspace_id, role, created_at)
-						SELECT $1, w.id, 'owner', NOW()
-						  FROM workspaces w
-						 WHERE w.tenant_id = $2
-						ON CONFLICT (user_id, workspace_id) DO NOTHING
-					`, userID, tenant.CanonicalID)
-					fmt.Printf("  ✓ Account provisioned & linked to all workspaces: %s\n", email)
-				}
+			hash, err := auth.HashPassword(password)
+			if err != nil {
+				return fmt.Errorf("hash installer owner password: %w", err)
 			}
+			fullName := email
+			if out, err := exec.Command("git", "config", "user.name").Output(); err == nil {
+				if name := strings.TrimSpace(string(out)); name != "" {
+					fullName = name
+				}
+			} else if at := strings.IndexByte(email, '@'); at > 0 {
+				fullName = email[:at]
+			}
+			if err := pgStore.ProvisionLocalOwner(ctx, tenantID, email, hash, fullName); err != nil {
+				return fmt.Errorf("provision installation owner: %w", err)
+			}
+			fmt.Printf("  ✓ Account provisioned & linked to installation workspaces: %s\n", email)
 		}
 
 		// 6. Ensure bin/garuda-mcp, bin/garuda-api, and bin/garuda-talon are built (with .exe on Windows)
@@ -328,22 +315,23 @@ var initCmd = &cobra.Command{
 		_ = os.WriteFile(claudeConfigPath, claudeOut, 0644)
 		fmt.Printf("  ✓ Configured Claude Desktop MCP (%s)\n", claudeConfigPath)
 
-		// 8. Optional initial repository analysis
-		if !initSkipScanFlag && targetPath != "" {
-			fmt.Printf("\n🔍 Performing AST & call-graph scan on '%s'...\n", targetPath)
-			rootCmd.SetArgs([]string{"analyze", targetPath, "--workspace", workspaceName, "--save"})
-			if err := rootCmd.Execute(); err != nil {
-				return fmt.Errorf("initial analysis failed: %w", err)
-			}
-		}
-
-		// 9. Compile & Install Garuda Talon Active Enforcement (Contract + Cursor/Claude/Agents/Git Hooks)
+		// 8. Compile & Install Garuda Talon Active Enforcement first so the
+		// subsequent AST build receipt seals the final worktree without drift.
 		policyDir := filepath.Join(absTarget, "policies")
 		contract, _ := talon.CompileContract(ctx, pool, tenantID, ws.ID, workspaceName, policyDir)
 		if talonSummary, tErr := talon.InstallHooks(absTarget, selfPath, mcpPath, dbURL, workspaceName, contract); tErr == nil {
 			fmt.Printf("  ✓ Installed Garuda Talon Active Contract (%s)\n", talonSummary.ContractPath)
 			fmt.Printf("  ✓ Installed Active Cursor Rule (%s) & MCP (%s)\n", talonSummary.CursorRulePath, talonSummary.CursorMCPPath)
 			fmt.Printf("  ✓ Installed Claude Code Active Hooks (%s) & CLAUDE.md / AGENTS.md\n", talonSummary.ClaudeSettings)
+		}
+
+		// 9. Optional initial repository analysis (after hook/contract installation)
+		if !initSkipScanFlag && targetPath != "" {
+			fmt.Printf("\n🔍 Performing AST & call-graph scan on '%s'...\n", targetPath)
+			rootCmd.SetArgs([]string{"analyze", targetPath, "--workspace", workspaceName, "--save"})
+			if err := rootCmd.Execute(); err != nil {
+				return fmt.Errorf("initial analysis failed: %w", err)
+			}
 		}
 
 		fmt.Println("\n══════════════════════════════════════════════════════════════════")

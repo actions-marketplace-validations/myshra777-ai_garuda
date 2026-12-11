@@ -4,6 +4,23 @@
 
 ---
 
+## Current source versus released capability
+
+![Garuda capability boundaries](../assets/garuda-platform-dec11.svg)
+
+The cumulative December 11 Engine source is merged. Older matrices below document historical supported behavior and verification tiers; a GA or 100% fixture label does not extend beyond that recorded scope. Consult the [published stable release](https://github.com/myshra777-ai/garuda/releases/latest) and [current development evidence](benchmarks/DECEMBER_2026_UPDATE.md) separately.
+
+| Merged development capability | Verified research scope |
+|---|---|
+| Go, Python, JavaScript and TypeScript extraction and architecture rules | 64 known labeled fixtures; 27 positive and 37 negative |
+| Local repository document retrieval and structured inspection | 35/35 known facts, not open-ended retrieval accuracy |
+| Incremental graph indexing | 30/30 measured edits completed; 6/6 targeted clean Go equivalence scenarios |
+| Canonical and portable MCP naming | 60 tools per profile |
+| Talon and policy checks | Warm-operation measurements and scoped controls; verify actual gate configuration |
+| Local continuity primitives | Separate from commercial orchestration and planned external knowledge connectors |
+
+[Practical limitations](LIMITATIONS.md) · [API reference](API.md) · [Product editions](EDITIONS.md)
+
 ## 1. Plane 01 — Multi-Language AST, Incremental Sync & Call-Graph Extraction
 
 | Capability | Status | Verification Tier | Supported Semantics | Enforced Invariant |
@@ -55,18 +72,20 @@
 | Capability | Status | Verification Tier | Supported Semantics | Enforced Invariant |
 | :--- | :--- | :--- | :--- | :--- |
 | **Diff-Scoped Change-Control CLI (`garuda check`)** | 🟢 **Production (GA)** | `--diff`, `--staged`, `--files`, `--target` | Combines Git-Diff AST Targeting + Union Blast Radius + 3-State Evidence + Net-New Policy Evaluation + Merkle Block Seal | `Deterministic Verdict` |
+| **Evidence Coverage (`evidence_coverage`)** | 🟢 **Production (GA)** | `check --json`, `talon guard --json` | Changed files analysed vs. total, unresolved and unsupported files, policy decisions, plain-language gaps, `COMPLETE` / `PARTIAL` / `INCONCLUSIVE` verdict | `Nothing Found Is Not Safe` |
+| **Impacted Entities (`impacted_entities`)** | 🟢 **Production (GA)** | `check --json` | Deduplicated affected entities with repository-relative files, severity, depth and confidence, capped at 200 | `Ownership-Ready Output` |
 | **RFC 6962 Merkle Tree & Inclusion Proofs** | 🟢 **Production (GA)** | `Golden Vectors (internal/merkle)` | Domain-separated leaf hashing (`0x00` leaf, `0x01` internal node), odd-leaf duplication guard, tamper detection | `Cryptographic Tamper-Evidence` |
 | **Cryptographic Decision & Policy Verification** | 🟢 **Production (GA)** | `VerifyDecisionCryptographic` & `VerifyEvaluation` | Recomputes canonical v1 byte encoding (`CanonicalDecision`, `CanonicalEvaluation`) and verifies `V1Proof` path to epoch root | `Zero Trust Verification` |
 | **Dual-Tier Epoch Snapshots** | 🟢 **Production (GA)** | `merkle_snapshots` + `merkle_epoch_leaves` | Anchors both static analysis leaves and runtime verification leaves into periodic tenant epochs | `Bitemporal Auditability` |
 
 ---
 
-## 5. Plane 05 — Garuda Talon Active Agent Harness & 54-Tool MCP Surface
+## 5. Plane 05 — Garuda Talon Active Agent Harness & 60-Tool MCP Surface
 
 | Capability | Status | Verification Tier | Supported Semantics | Enforced Invariant |
 | :--- | :--- | :--- | :--- | :--- |
 | **Active Contract Compilation (`garuda talon init`)** | 🟢 **Production (GA)** | `internal/talon/talon.go` | Synthesizes live ADRs (`document_claims`), YAML policies, and top hubs into `.garuda/TALON_CONTRACT.md`, `.cursor/rules/garuda-talon.mdc`, `CLAUDE.md`, `AGENTS.md`, and `.windsurfrules` | `Always-On Agent Context` |
-| **Active MCP Session Enforcement (`GARUDA_TALON_ENFORCE=true`)** | 🟢 **Production (GA)** | `63/63 checks in scripts/mcp_verify.py` | 54 MCP tools + `prompts/list` (`garuda.architectural_contract`) + `resources/list` (`garuda://workspace/contract`) + automatic first-call guardrail injection | `Fail-Closed Agent Orientation` |
+| **Active MCP Session Enforcement (`GARUDA_TALON_ENFORCE=true`)** | 🟢 **Production (GA)** | `63/63 checks in scripts/mcp_verify.py` | 60 MCP tools + `prompts/list` (`garuda.architectural_contract`) + `resources/list` (`garuda://workspace/contract`) + automatic first-call guardrail injection | `Fail-Closed Agent Orientation` |
 | **Pre-Edit & Post-Edit Guard (`garuda.talon_pre_edit` / `verify_edit`)** | 🟢 **Production (GA)** | `internal/talon` + `cmd/garuda-mcp` | Pre-flight blast radius & ADR check before edits; incremental AST sync + diff-scoped policy check + deterministic Self-Repair Prompt after edits | `Zero Blind Agent Edits` |
 | **Claude Code & Git Hook Enforcement** | 🟢 **Production (GA)** | `.claude/settings.json` + `.git/hooks/` | `PostToolUse` hook (`garuda talon guard --hook` exiting `2` on `BLOCK`) and Git `pre-commit` / `commit-msg` Merkle provenance trailers | `Pre-Commit & Edit-Time Gate` |
 | **Autonomous Supervisor Loop (`garuda talon run`)** | 🟢 **Production (GA)** | `talon.RunHarnessLoop` | Wraps any CLI coding agent, intercepts dirty edits, evaluates `talon guard`, and loops the agent with self-repair prompts until `ALLOW` | `Automated Self-Repair Convergence` |
@@ -110,4 +129,19 @@
 | **3-Tier Surface Criticality Classification** | 🟢 **Production (GA)** | `garuda audit criticality` & `garuda.criticality_tiers` | Classifies surfaces into `HIGH_SEVERE` (`HUMAN_FREEZE_DO_NOT_TOUCH`), `MEDIUM` (`HUMAN_TRADE_OFF_REVIEW`), and `LOW` (`ALLOW_WITH_INFO`) | `Core Search & Settlement Freeze` |
 | **Continuous Financial & Business Data Lineage Audit** | 🟢 **Production (GA)** | `garuda audit data-logic` & `garuda.audit_financial_discrepancy` | Traces AST & SQL aggregation formulas across teams to catch 10x unit-scaling discrepancies (`48.00 Cr` vs `4.80 Cr`) and omitted cessions pre-audit | `Pre-Audit Crore Normalization (SYNTH-AUDIT-005)` |
 | **Auto-Synthesized Base Rulebook Studio** | 🟢 **Production (GA)** | `garuda rulebook generate/approve` & `garuda.approve_base_rulebook` | Synthesizes unorganized repo rules into `.garuda/DRAFT_BASE_RULEBOOK.md` and seals human-approved baseline into `.garuda/APPROVED_BASE_RULEBOOK.md` | `RFC 6962 SHA-256 Rulebook Seal` |
-| **54-Tool Extended MCP Server (`bin/garuda-mcp`)** | 🟢 **Production (GA)** | `63/63 checks in scripts/mcp_verify.py` + `TestToolArgWhitelistCoversAllTools` | Exposes all 54 tools over stdio JSON-RPC 2.0 with strict argument whitelisting and first-call active contract injection | `100% CLI-to-MCP Parity` |
+| **60-Tool Extended MCP Server (`bin/garuda-mcp`)** | 🟢 **Production (GA)** | `63/63 checks in scripts/mcp_verify.py` + `TestToolArgWhitelistCoversAllTools` | Exposes all 60 tools over stdio JSON-RPC 2.0 with strict argument whitelisting and first-call active contract injection | `100% CLI-to-MCP Parity` |
+
+
+---
+
+## 9. Plane 09 — PR Change Brief, Change History (`P11`), Reports & Briefs (`P12`), MCP HTTP/OAuth & Offline Access Keys
+
+| Capability | Status | Verification Tier | Supported Semantics | Enforced Invariant |
+| :--- | :--- | :--- | :--- | :--- |
+| **Service Catalog (`services.yaml`) & Reverse AST Tracer** | 🟢 **Production (GA)** | `internal/impact/services_test.go` + `service_trace_test.go` | Maps touched symbols backwards via cycle-safe BFS up to HTTP routes, CLI commands, and `services.yaml` entrypoints with `CODEOWNERS` owner resolution | `Deterministic Reverse Call Paths` |
+| **PR Change Brief (`garuda pr-brief` / `garuda.pr_brief` / Dashboard)** | 🟢 **Production (GA)** | `pr_brief_test.go` + `pr_brief_cmd_test.go` + `GET /api/v1/dashboard/pr-brief` | Renders verdict, coverage gaps, impacted services/tiers/owners, collapsible reverse call paths, and idempotent `<!-- garuda-pr-brief -->` GitHub PR comments (with optional `garuda[bot]` App token) | `Zero Comment Spam & Honest Coverage` |
+| **Coverage-Gated Outcomes (`--coverage-gate`)** | 🟢 **Production (GA)** | `internal/talon/coverage_gate_test.go` | Raises `ALLOW`/`WARN` to `REVIEW` (or `BLOCK` in `strict` mode) when changed code is unanalyzed or policies are `INCONCLUSIVE` | `Never Pass Unanalyzed Code` |
+| **MCP over Streamable HTTP & OAuth 2.1 (`garuda-mcp --http`)** | 🟢 **Production (GA)** | `cmd/garuda-mcp/http_transport_test.go` + `oauth_test.go` | Serves all 60 MCP tools over HTTP (`2025-06-18`) with PKCE S256 OAuth 2.1, HMAC-signed workspace keys (`garuda-mcp keys create`), tenant/workspace pinning, and nested-symlink path confinement | `Local-Only Default & Scoped Credentials` |
+| **Change History & Rule Trends (`P11` — `garuda history`)** | 🟢 **Production (GA)** | `internal/history/history_test.go` + `migrations/105_change_history_and_rule_trends.sql` | Bounded incremental git window, `git blame` finding attribution, written-rule first-broken trends, and commit-message decisions (authors off by default) | `Strict Hex SHA & Path Sanitization` |
+| **Onboarding Brief, Draft ADRs, PDF Ingest & PDF Reports (`P12`)** | 🟢 **Production (GA)** | `internal/briefing/` + `internal/report/` + `internal/knowledge/pdftext.go` | First-connect agent onboarding brief (`garuda.onboarding_brief`), human-approved draft ADRs (`garuda.draft_adr`), stdlib PDF text extraction, and downloadable workspace PDF reports (`GET /api/v1/dashboard/report.pdf`) | `Human Approval Required (Never Auto-Apply)` |
+| **Offline Ed25519 Access Keys (`garuda license`)** | 🟢 **Production (GA)** | `internal/license/license_test.go` + `docs/ACCESS_KEYS.md` | Verifies `glk1.` keys offline against embedded Ed25519 public keys for Garuda Teams and Garuda Harness (`~/.garuda/license.key` or `GARUDA_LICENSE`) | `Zero Phone-Home License Verification` |

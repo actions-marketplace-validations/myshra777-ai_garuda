@@ -1,9 +1,9 @@
 # Garuda Specifications
 
-**Version:** 1.9.9  
+**Version:** 1.9.15+ (including PRs #105, #106, #108, P11, P12)  
 **Document status:** Current-state reference draft
 
-**Updated:** 2026-10-28
+**Updated:** 2026-12-03
 **Scope:** Verified repository capabilities, validation boundaries, and explicitly marked future work.
 
 > This document describes Garuda as implemented and verified in the current repository state. A capability is not considered current merely because it appears in a roadmap, design document, dashboard label, or generated artifact.
@@ -52,7 +52,7 @@
 
 Garuda is a PostgreSQL-backed semantic software-intelligence and governance system. It analyzes supported source repositories, stores scoped semantic state, correlates documentation and runtime evidence, evaluates policies, exposes query and coordination surfaces, and provides cryptographic verification for persisted governance records.
 
-Garuda is not an autonomous coding agent, model provider, general-purpose agent framework, or compliance certification. In v1.9.9, Garuda includes **Garuda Talon** (`internal/talon`, `garuda talon`, `bin/garuda-talon`), an active pre-edit and post-edit execution harness that compiles live ADR and YAML policy contracts into coding agent rules, incrementally re-indexes dirty working-tree files, evaluates diff-scoped net-new violations, and runs a supervisor self-repair loop until `ALLOW` is achieved.
+Garuda is not an autonomous coding agent, model provider, general-purpose agent framework, or compliance certification. Garuda includes **Garuda Talon** (since v1.9.9) (`internal/talon`, `garuda talon`, `bin/garuda-talon`), an active pre-edit and post-edit execution harness that compiles live ADR and YAML policy contracts into coding agent rules, incrementally re-indexes dirty working-tree files, evaluates diff-scoped net-new violations, and runs a supervisor self-repair loop until `ALLOW` is achieved.
 
 ### Current product questions
 
@@ -110,7 +110,7 @@ Runtime observations ── correlate ────┤
 | Policy layer | Evaluate declarative policy outcomes | Current |
 | Trust layer | Anchor and verify committed records | Current |
 | Integration layer | CLI, MCP, HTTP, dashboard, CI, and VS Code surfaces | Mixed; see individual sections |
-| Execution harness (`Garuda Talon`) | Active contract compiler, IDE/Git hook installer, diff-scoped guard, and self-repair supervisor loop | Current (v1.9.9) |
+| Execution harness (`Garuda Talon`) | Active contract compiler, IDE/Git hook installer, diff-scoped guard, and self-repair supervisor loop | Current |
 
 Garuda’s persistent source of truth is PostgreSQL. The pure Hygiene analyzer is deliberately side-effect free and operates on typed in-memory semantic data.
 
@@ -323,7 +323,7 @@ Garuda exposes MCP over line-delimited JSON-RPC on standard input and output. Th
 
 ### Current tools
 
-The current catalog contains **54 tools** (plus `prompts/list` -> `garuda.architectural_contract` and `resources/list` -> `garuda://workspace/contract`, `garuda://workspace/adr-guardrails`) across Active Talon enforcement, session, graph, governance, and coordination groups.
+The current catalog contains **60 tools** (plus `prompts/list` -> `garuda.architectural_contract` and `resources/list` -> `garuda://workspace/contract`, `garuda://workspace/adr-guardrails`) across Active Talon enforcement, session, graph, governance, and coordination groups.
 
 | Group | Tools |
 |---|---|
@@ -792,5 +792,115 @@ Garuda adds four PostgreSQL tables supporting human-in-the-loop business logic a
 3. **`financial_audit_reconciliations`**: Records cross-team metric discrepancies (`metric_name`, `team_a_value_raw`, `team_b_value_raw`, `variance_ratio`, `discrepancy_type`, `root_cause_ast_trace`, `audit_status`, `reconciled_by`, `reconciled_at`).
 4. **`synthesized_rulebooks`**: Persists auto-synthesized and human-approved Base Rulebooks (`version_tag`, `status`, `markdown_content`, `rules_json`, `approved_by`, `approved_at`, `merkle_hash`).
 
-### 27.2 Extended 54-Tool MCP Surface (`cmd/garuda-mcp`)
-`bin/garuda-mcp` exposes 54 deterministic tools over stdio JSON-RPC 2.0 (`protocolVersion: "2025-06-18"`), adding 12 tools in `v1.9.9`: `garuda.disambiguate_logic`, `garuda.decide_logic_variant`, `garuda.audit_financial_discrepancy`, `garuda.reconcile_financial_audit`, `garuda.synthesize_rulebook`, `garuda.approve_base_rulebook`, `garuda.criticality_tiers`, `garuda.docs_graph`, `garuda.docs_ingest`, `garuda.doctor_diagnose`, `garuda.build_matrix_check`, and `garuda.hygiene_report`. Every tool is registered in `toolArgWhitelist` and verified by `TestToolArgWhitelistCoversAllTools` and `scripts/mcp_verify.py` (`63/63` checks).
+### 27.2 Extended 58-Tool MCP Surface (`cmd/garuda-mcp`)
+`bin/garuda-mcp` exposes 58 deterministic tools over stdio JSON-RPC 2.0 (`protocolVersion: "2025-06-18"`), adding 12 tools in `v1.9.9`: `garuda.disambiguate_logic`, `garuda.decide_logic_variant`, `garuda.audit_financial_discrepancy`, `garuda.reconcile_financial_audit`, `garuda.synthesize_rulebook`, `garuda.approve_base_rulebook`, `garuda.criticality_tiers`, `garuda.docs_graph`, `garuda.docs_ingest`, `garuda.doctor_diagnose`, `garuda.build_matrix_check`, and `garuda.hygiene_report`. Every tool is registered in `toolArgWhitelist` and verified by `TestToolArgWhitelistCoversAllTools` and `scripts/mcp_verify.py` (`63/63` checks).
+
+## 28. Evidence coverage, impacted entities and embedded migrations (v1.9.12 to v1.9.13)
+
+### 28.1 Evidence coverage (`internal/talon/coverage.go`)
+
+In diff mode (`--diff`, `--staged`, `--files`), `garuda check --json` and `garuda talon guard --json` carry an `evidence_coverage` object:
+
+| Field | Meaning |
+| :--- | :--- |
+| `changed_files_total`, `changed_files_analyzed` | Changed files, and those that matched indexed entities in an analysed language |
+| `languages_analyzed` | Languages of the analysed changed files |
+| `unresolved_files` | Changed source files not found in the indexed graph (new or moved since the last index) |
+| `unsupported_code_files` | Changed code in languages Garuda does not analyse yet |
+| `non_code_files` | Docs, config and data files: counted, never lowering coverage |
+| `graph_available` | Whether the diff was resolved against the graph and the impact index loaded |
+| `policies_evaluated`, `policy_decisions` | Policy count and decisions by outcome |
+| `gaps` | One plain-language line per reason coverage is not complete |
+| `verdict` | `COMPLETE`, `PARTIAL` or `INCONCLUSIVE` |
+
+`COMPLETE`: every changed source file resolved and every policy decided (docs-only changes included). `PARTIAL`: some code unresolved or unanalysed, or some policies `INCONCLUSIVE`. `INCONCLUSIVE`: no changed code could be analysed, the diff could not be read, or every policy was `INCONCLUSIVE`. The computation is a pure function with unit tests; the JSON keys of both outputs are pinned by contract tests.
+
+### 28.2 Impacted entities (`internal/impact/summary.go`)
+
+`garuda check --json` lists `impacted_entities`: `name`, `package`, `kind`, repository-relative `file`, `severity`, `depth` and `confidence`, deduplicated across touched symbols (most severe, then shallowest, then most confident path wins), ordered by severity, depth and name, capped at 200 with `impacted_entities_truncated`. `affected_entities` keeps the full count. Impacted callers carry their file paths, and entity metadata from different edges is merged rather than overwritten.
+
+### 28.3 Migrations
+
+The SQL schema is embedded in every binary. `Migrate` always applies the embedded migrations; `GARUDA_MIGRATIONS_DIR` is the only way to apply files from disk. A `migrations/` folder in the working directory, which usually belongs to the repository being analysed, is never applied. Migration failures in `check`, `analyze` and `talon` are printed as warnings.
+
+### 28.4 Determinism and document ingestion
+
+The impact report's `evidence_root` is computed over sorted findings without the random report ID, so the same change always produces the same root. `garuda docs ingest` reads `.md`, `.markdown`, `.txt`, `.rst` `.docx` (headings, lists and text from `word/document.xml`) and `.pdf` (text in page order, with a standard-library extractor; scanned and encrypted PDFs are refused with a clear message).
+
+---
+
+## 29. MCP over HTTP, OAuth 2.1, Workspace Keys and Path Confinement (v1.9.15 & PRs #105–#106)
+
+### 29.1 Streamable HTTP Transport (`garuda-mcp --http`, `cmd/garuda-mcp/http_transport.go`)
+`garuda-mcp --http [addr]` serves all registered MCP tools over Streamable HTTP (protocol `2025-06-18`) at `http://127.0.0.1:8096/mcp` by default so AI clients can connect by URL instead of spawning a local stdio process.
+
+- **Local-only default & TLS**: Listening on any non-loopback address (or accepting non-localhost `Host` headers through a tunnel/proxy) requires `GARUDA_MCP_HTTP_TOKEN`. Direct HTTPS is supported via `GARUDA_MCP_HTTP_TLS_CERT` and `GARUDA_MCP_HTTP_TLS_KEY`.
+- **Session lifecycle**: Each HTTP session maintains independent orientation state and expires after 30 minutes of inactivity. Browser origins outside localhost are rejected unless listed in `GARUDA_MCP_HTTP_ALLOWED_ORIGINS`.
+- **Tenant & workspace pinning (`cmd/garuda-mcp/http_scope.go`)**: `GARUDA_MCP_HTTP_TENANT_ID` and `GARUDA_MCP_HTTP_WORKSPACES` enforce server-wide scope boundaries, refusing tool calls that reference any other tenant or workspace.
+
+### 29.2 OAuth 2.1 Sign-In & Scoped Workspace Keys (`cmd/garuda-mcp/http_oauth.go`, `http_credcmd.go`)
+- **OAuth 2.1 for cloud web clients**: When `GARUDA_MCP_HTTP_TOKEN` is set, `garuda-mcp --http` exposes RFC 9728 protected-resource metadata, RFC 8414 authorization-server metadata, RFC 7591 dynamic client registration, authorization-code flow with PKCE (`S256`), and refresh tokens. During consent, the operator authenticates with the admin token and binds the granted token to a single workspace. Static client credentials can be provisioned via `garuda-mcp oauth-client create`.
+- **Workspace keys**: `garuda-mcp keys create --workspace <name> [--days N]` issues HMAC-signed credentials scoped to a single workspace without exposing the admin token. All keys, OAuth clients, codes, and tokens are signed with `GARUDA_MCP_HTTP_SECRET` (or `~/.garuda/mcp-http-secret`), so rotating or deleting the secret revokes all issued credentials immediately without a database table.
+
+### 29.3 Path Confinement (`cmd/garuda-mcp/pathguard.go`)
+Because MCP-over-HTTP receives file and directory arguments over the network, every path-accepting MCP tool resolves paths through `confinePath` / `confineToAny` against allowed roots (the active workspace, the repository root, `~/.garuda/repos`, and `GARUDA_MCP_ALLOWED_ROOTS`). Symlinks are evaluated on the nearest existing ancestor before appending non-existent trailing segments, preventing symlink escape through directories that do not exist yet.
+
+---
+
+## 30. Coverage-Gated Outcomes, Folder/PDF Ingest, PDF Reports and CLI Contract (v1.9.15 & PR #106)
+
+### 30.1 Coverage-Gated Verdicts (`internal/talon/coverage_gate.go`)
+Evidence coverage (`COMPLETE`, `PARTIAL`, `INCONCLUSIVE`) now governs the effective verdict across `garuda check`, `garuda talon guard`, `garuda.talon_verify_edit`, and the GitHub Action (`action.yml`):
+
+| Mode (`--coverage-gate` / `GARUDA_COVERAGE_GATE`) | Behaviour |
+| :--- | :--- |
+| `standard` *(default)* | Raises `ALLOW` or `WARN` to `REVIEW` when coverage is `INCONCLUSIVE`, or when `PARTIAL` is caused by unanalysed changed code. |
+| `strict` | Raises any `PARTIAL` coverage to `REVIEW` and any `INCONCLUSIVE` coverage to `BLOCK`. |
+| `report` | Records coverage fields without modifying `policy_outcome`. |
+
+JSON outputs include `policy_outcome` (raw policy decision), `coverage_gate`, and `--fail-on-review` support.
+
+### 30.2 Multi-Format Folder & PDF Ingestion (`internal/knowledge/pdftext.go`)
+`garuda docs ingest` and `garuda.docs_ingest` support `.md`, `.markdown`, `.pdf`, `.docx`, `.txt`, and `.rst`. Setting `recursive: true` walks subfolders (capped at 500 files, skipping hidden directories, `node_modules`, and `vendor`) while staying confined inside the root folder and reporting skipped files with reasons. PDF text extraction uses only the Go standard library (page order, Flate/ASCII85 streams, object streams, and `ToUnicode` font maps); scanned or encrypted PDFs are skipped with an explicit reason.
+
+### 30.3 Workspace PDF Reports & Agent CLI Contract (`internal/report/`, `.garuda/CLI_CONTRACT.md`)
+- **PDF audit export**: `GET /api/v1/dashboard/report.pdf` (and the dashboard **Download report** action) renders a deterministic PDF workspace report summarizing scale, languages, highest-centrality risky code, extracted document rules and verdicts, and omitted documents.
+- **CLI contract for terminal agents**: `garuda talon init` writes `.garuda/CLI_CONTRACT.md` documenting exact pre-edit and post-edit `garuda ... --json` commands and verdict semantics; `cmd/garuda/cli_contract_test.go` verifies every referenced command and flag exists.
+
+---
+
+## 31. Editions and Offline Ed25519 Access Keys (PR #108, `docs/EDITIONS.md`, `docs/ACCESS_KEYS.md`)
+
+Garuda's local engine remains free and open source under Apache 2.0. Paid/early-access editions (**Garuda Teams** and **Garuda Harness**, with **Garuda Enterprise** planned) are surfaced in the dashboard **Upgrade** section alongside a **Compare plans** view and unlocked offline via Ed25519-signed access keys (`glk1.` prefix):
+
+- **Zero-network verification (`internal/license/`)**: Keys are verified locally against Ed25519 public keys compiled into the release (`internal/license/trusted_keys.go`). Tampered, untrusted, or expired keys are refused with a plain reason; nothing is phoned home.
+- **Storage & precedence**: Stored at `~/.garuda/license.key` (`0600`) or supplied via `GARUDA_LICENSE` (which takes precedence and makes dashboard `POST`/`DELETE` return `409`).
+- **CLI & API**: `garuda license status | activate | remove` and `GET / POST / DELETE /api/v1/dashboard/license` (authenticated dashboard session required; responses never echo the raw key).
+
+---
+
+## 32. Phase P11 (Change History) and Phase P12 (Onboarding Briefs & Draft ADRs)
+
+### 32.1 Phase P11 — Change History (`internal/history/`, `cmd/garuda/history_cmd.go`, `migrations/105_change_history_and_rule_trends.sql`)
+- **Bounded incremental git window**: `history.ScanWindow` reads at most `MaxCommits` (default `200`, hard cap `2000`) or an incremental range `SinceCommit..HEAD`, storing per-workspace watermarks in `workspace_history_cursors`.
+- **Git-blame finding attribution**: `history.AttributeFinding` runs `git blame --porcelain` on a finding's `file:line` to return the exact introducing commit SHA, RFC 3339 date, and summary (`verified_method: "git_blame"`).
+- **Author privacy default**: Commit author names and emails are **omitted by default** across CLI (`garuda history`), Go API, and MCP (`garuda.change_history`) unless `include_authors=true` / `--include-authors` is explicitly requested.
+- **Rule-violation trends & historical decisions**: `history.ComputeRuleTrends` tracks when each written rule in `rule_violation_history` was first broken and classifies its trend (`clean`, `worsening`, `improving`, `stable`, `resolved`); `ExtractDecisionsFromCommits` and `ExtractDecisionsFromDocs` link decisions recorded in commit messages and `docs/adr/` back to their exact source reference.
+
+### 32.2 Phase P12 — Onboarding Briefs & Human-Approved Draft ADRs (`internal/briefing/`, `cmd/garuda/adr_cmd.go`, `cmd/garuda-mcp/tools_p11_p12.go`)
+- **AI agent first-connect onboarding brief (`garuda.onboarding_brief`, `garuda brief --onboarding`)**: Returns a compact structured + Markdown brief covering workspace scale, top components, highest-centrality risky code (`CRITICAL`/`HIGH`/`MEDIUM`), active rules, recent decisions, and the mandatory pre-edit/post-edit workflow checklist.
+- **Human-approved draft ADRs (`garuda.draft_adr`, `garuda adr draft`)**: Proposes a MADR-compatible Markdown ADR (`docs/adr/NNNN-<slug>.md`) and a companion declarative Garuda YAML policy (`policies/adr-NNNN-<slug>.yaml`) with `status: "PROPOSED_AWAITING_HUMAN_APPROVAL"` and `applied_automatically: false`. Drafts are **never** written to disk or activated automatically—a human maintainer must review, approve, and ingest them explicitly.
+
+
+## 29. PR Change Brief, Service Catalog & Reverse AST Entrypoint Tracer (`P0.1`–`P0.4`)
+
+- **Service & Ownership Catalog (`internal/impact/services.go`, `services.yaml`)**: Auto-discovers `services.yaml` or `.garuda/services.yaml` (mapping `id`, `name`, `tier`, `owners`, `paths`, and `entrypoints`) and falls back to `.github/CODEOWNERS` and package boundaries when unmapped.
+- **Reverse AST Service Tracer (`internal/impact/service_trace.go`)**: Performs cycle-safe multi-hop reverse BFS from modified symbols up to HTTP routes, gRPC/CLI handlers, `main` entrypoints, and declared `services.yaml` entrypoints with `IncludeInferred` support.
+- **Unified Surfaces**: Exposed identically via CLI (`garuda pr-brief`, `garuda check --pr-brief <path|->`), MCP (`garuda.pr_brief`, 58th tool), Dashboard API (`GET /api/v1/dashboard/pr-brief` rendered in `view-review`), and GitHub Actions (`action.yml` `services` / `post-pr-comment` inputs and idempotent `<!-- garuda-pr-brief -->` upsert with optional branded `garuda[bot]` GitHub App token).
+
+## 30. MCP over HTTP + OAuth 2.1, Change History (`P11`), Reports & Briefs (`P12`) & Offline Access Keys
+
+- **MCP over Streamable HTTP (`cmd/garuda-mcp/http_transport.go`, `oauth.go`)**: Serves all 60 tools over streamable HTTP (`2025-06-18`) with OAuth 2.1 (PKCE S256, dynamic client registration, refresh tokens), HMAC-signed workspace keys (`garuda-mcp keys create`), tenant/workspace pinning, and nested-symlink path confinement.
+- **Change History (`internal/history/`, `migrations/105_change_history_and_rule_trends.sql`)**: Bounded incremental git history window, `git blame` finding attribution with strict hex SHA & relative path sanitization, written-rule violation trends, and commit-message decisions (author details omitted by default).
+- **Reports & Briefs (`internal/briefing/`, `internal/report/`, `internal/knowledge/pdftext.go`)**: First-connect agent onboarding briefs (`garuda.onboarding_brief`, `GET /api/v1/dashboard/onboarding-brief`), human-approved draft ADRs + YAML policies (`garuda.draft_adr`), stdlib PDF text extraction, and workspace PDF report export (`GET /api/v1/dashboard/report.pdf`).
+- **Offline Ed25519 Access Keys (`internal/license/`, `docs/ACCESS_KEYS.md`)**: Verifies `glk1.` keys locally against embedded Ed25519 public keys with zero network calls (`garuda license status|activate|remove`, `/api/v1/dashboard/license`).

@@ -1,8 +1,16 @@
 # 🦅 Garuda Quickstart: Your First 3 Rules in 10 Minutes
 
+This guide covers the available open-source Engine. Teams and Harness have separate availability boundaries; the proposed institutional-memory connectors are roadmap work, not prerequisites for this guide. See [editions](docs/EDITIONS.md) and [roadmap](ROADMAP.md).
+
 Garuda governs autonomous coding agents (Claude Code, Cursor, OpenAI Codex, Windsurf) and CI/CD pipelines using **compiler-grade AST call graphs**, an **Auto-Synthesized Base Rulebook**, **weighted multi-team formula disambiguation (`0.0–1.0`)**, and an **RFC 6962 SHA-256 Merkle ledger**.
 
 ---
+
+## Before you begin
+
+Use the [latest published stable artifact](https://github.com/myshra777-ai/garuda/releases/latest) for a release-backed setup. The December development changes are documented [separately](docs/benchmarks/DECEMBER_2026_UPDATE.md). Confirm your version with `garuda --version`, review applicable rules, and do not interpret partial evidence as approval. For an existing workspace, back up and rehearse upgrades before enforcing changes.
+
+![Garuda workflow and product boundaries](assets/garuda-platform-dec11.svg)
 
 ## ⚡ Try It in 60 Seconds (Zero Setup Demo)
 
@@ -76,6 +84,20 @@ To send instant violation alerts to Slack or Microsoft Teams:
 ```bash
 ./bin/garuda check . --diff HEAD --notify-slack "https://hooks.slack.com/services/T00/B00/X00"
 ```
+
+---
+
+### Step 5: Trace Impacted Services, Entrypoints & Owners (`garuda pr-brief`)
+
+Add a `services.yaml` at your repo root (see `services.yaml.example`) or rely on `.github/CODEOWNERS`, then run:
+
+```bash
+./bin/garuda pr-brief --diff main...HEAD
+# Or combine with full policy & coverage gating:
+./bin/garuda check . --diff main...HEAD --policy policies --pr-brief -
+```
+
+You can also inspect git change history (`./bin/garuda history`), generate an AI agent onboarding brief (`./bin/garuda brief`), or propose a draft ADR + YAML policy (`./bin/garuda adr draft --title "Isolate Payment Store"`).
 
 ---
 

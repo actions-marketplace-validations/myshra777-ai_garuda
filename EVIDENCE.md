@@ -1,6 +1,12 @@
 # Garuda Evidence & Verification Summary
 
-> **Recorded verification results.** The benchmark, determinism and MCP-verifier results below were recorded on 2026-10-27 for the v1.9.9 line. Later releases changed installers, documentation, packaging and CI, not the analyzers. Re-run `make benchmark-strict`, `go test ./...` and `python3 scripts/mcp_verify.py` to confirm them on your checkout.
+> December 11 update: [measured development candidate and merged source](docs/benchmarks/DECEMBER_2026_UPDATE.md), [research record](docs/benchmarks/RESEARCH_RECORD.md), [growth ledger](docs/benchmarks/GROWTH.md), and [public Phase Eight corpus](docs/benchmarks/phase-eight-engine/README.md). Earlier evidence below remains historical; candidate metrics are not released artifact claims.
+
+![Engineering evidence](assets/garuda-evidence-dec11.svg)
+
+**Historical evidence (8 December 2026):** [December benchmark corpus, interim results and limitations](docs/benchmarks/DECEMBER_2026.md). The December Codex laboratory results include unreleased corrections and unresolved historical governance discrepancies. The sections below preserve historical evidence.
+
+> **Recorded verification results.** The benchmark, determinism and MCP-verifier results below were recorded on 2026-10-27 for the v1.9.9 line. Subsequent releases also changed analyzers, including December parser and identity fixes; these historical results must not be treated as current-release verification. Re-run `make benchmark-strict`, `go test ./...` and `python3 scripts/mcp_verify.py` to confirm them on your checkout.
 > - **One-command setup & self-healing doctor (`install.sh`/`setup.sh`, `install.ps1`/`setup.ps1`, `garuda doctor --fix`)**: Linux user-space PostgreSQL path exercised end to end (fresh install, re-run, port and pid handling). The PowerShell scripts are parsed with PowerShell 7 and contract-checked by `windows-installer-smoke`. macOS, ChromeOS and Android (Termux) paths are **not yet covered by a recorded run**; the manual `installer-e2e` workflow produces that evidence on Ubuntu, macOS and Windows runners. See [INSTALL.md](INSTALL.md#what-has-been-tested).
 > - **24/24 Compiler & Multi-Module Ground-Truth Benchmarks (`make benchmark-strict`)**: `PASS` (`100%` precision/recall gate, `TestDoubleRunDeterminism` verified across all 24 cases with checkout-path-invariant package cache fingerprints).
 > - **Build-Tag & Platform Conditional AST Proof (`TestTwoBuildsExposeDifferentEdges`)**: `PASS` (proves two builds of the same commit—`cgo=0` vs `cgo=1 -tags cgo,enterprise`—expose distinct AST edge sets and deterministic `graph_fingerprint` values).
@@ -39,11 +45,14 @@ To prevent benchmark fixtures or synthetic demos from being conflated with live 
 
 ## Evidence at a Glance
 
-| Area | Current evidence (v1.9.9) |
+Rows are dated by the release they were recorded on. Only the open-source audit was re-run on the current line; the other rows are the v1.9.9 verification of 27 October 2026 and should be re-run before being quoted as current.
+
+| Area | Evidence (recorded on) |
 |---|---|
+| Open-source audit (v1.9.13, 30 Nov 2026, engine commits `ce24608bd5d9`, with Lightdash and Medusa re-indexed on `5632571fef05` and `58cf2711f790`) | 11 production codebases, 12.8M lines, 351,242 symbols and 938,926 links indexed in 11 min 32 s on an 8 GB i3 laptop; 486 team documents read, 31 rules extracted, 4 broken; 36 of 42 re-counted figures exact ([case study](docs/case-studies/OPEN_SOURCE_AUDIT_2026.md)) |
 | Ground-Truth Compiler & AST Benchmark Suite | `24/24` strict benchmarks passed (`make benchmark-strict`, including `TestDoubleRunDeterminism` and `024-go-work` at `1.0` confidence) |
 | Reference MCP & Talon Active Verifier | `25/25` self-hosted dynamic checks & `63/63` multi-repo checks passed (`scripts/mcp_verify.py`) |
-| MCP Tools, Prompts & Resources | **54 tools** exposed + `garuda.architectural_contract` prompt + `garuda://workspace/contract` resources + first-call active contract injection |
+| MCP Tools, Prompts & Resources | **60 tools** exposed + `garuda.architectural_contract` prompt + `garuda://workspace/contract` resources + first-call active contract injection |
 | Garuda Talon Active Harness | Unit & integration suite passing (`internal/talon`, `internal/diff`, `internal/policy` net-new vs. baseline diff scoping) |
 | MCP clients tested | Cursor, Claude Desktop, Claude Code (`PostToolUse` hook), Codex CLI, and dependency-free reference verifier |
 | Go-only validation | 14 repositories (4,888 entities, 5,894 relationships, 55 cross-module bridges) |
@@ -263,7 +272,7 @@ These values describe the tested environment: local Linux x86_64 deployment, Pos
 
 ## MCP Server Verification
 
-The current MCP server exposes **54 tools** (plus MCP Prompts and Resources) and has been tested against four clients:
+The current MCP server exposes **60 tools** (plus MCP Prompts and Resources) and has been tested against four clients:
 
 | Client | Verification scope |
 |---|---|
@@ -288,7 +297,7 @@ The verifier checks:
 
 - Initialization and request identifiers.
 - MCP protocol version `2025-06-18`.
-- Tool discovery and 54-tool availability (including `garuda.talon_pre_edit` and `garuda.talon_verify_edit`), plus MCP `prompts/list`, `resources/list`, and automatic first-call Talon contract injection.
+- Tool discovery and 58-tool availability (including `garuda.talon_pre_edit` and `garuda.talon_verify_edit`), plus MCP `prompts/list`, `resources/list`, and automatic first-call Talon contract injection.
 - Entity lookup and graph relationships.
 - Subclass and implementer semantics.
 - Policy-proof failure behavior for unknown evaluations.
@@ -374,7 +383,7 @@ The extension is tested for editor-integrated diagnostics and exploration. Its u
 
 Garuda's current MCP and coordination surface includes:
 
-- 54 MCP tools + MCP Prompts & Resources + Garuda Talon active pre/post-edit enforcement.
+- 60 MCP tools + MCP Prompts & Resources + Garuda Talon active pre/post-edit enforcement.
 - Transactional handoff.
 - Checkpoint creation.
 - Resume and single-consumption behavior.
@@ -485,3 +494,7 @@ psql "$DATABASE_URL" -c "
 - [vscode-extension/](vscode-extension) — VS Code integration source.
 
 Historical evidence documents may contain earlier corpus sizes or MCP check totals. Such entries should be read as historical milestones; the current MCP & Talon reference result is `63/63` (`scripts/mcp_verify.py`) alongside `24/24` strict ground-truth compiler benchmarks (`make benchmark-strict`) and the current public product surface is documented in `README.md`, `PLAYBOOK.md`, and `docs/SPECS.md`.
+
+## Roadmap versus evidence
+
+The [vision](VISION.md), [roadmap](ROADMAP.md) and [Knowledge Base design direction](docs/KNOWLEDGE_BASE.md) describe intended future capabilities, not test outcomes. Future KB evidence should independently measure permission isolation, provenance, code-link resolution, lifecycle classification, stale-link detection and event recovery. Keep reported, reproduced, corrected and released results separate.

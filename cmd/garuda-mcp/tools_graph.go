@@ -64,10 +64,19 @@ func (s *MCPServer) resolveSubjectEntityWithOpts(
 		err = s.safePool().QueryRow(ctx, `
 			SELECT id, name FROM entities
 			 WHERE workspace_id = $1
-			   AND (name ILIKE $2 OR name ILIKE '%.' || $2)
+			   AND (
+			       name ILIKE $2
+			       OR name ILIKE '%.' || $2
+			       OR COALESCE(package, '') || '.' || name = $2
+			       OR COALESCE(receiver_type, '') || '.' || name = $2
+			       OR file_path ILIKE '%/' || $2
+			       OR file_path ILIKE '%/' || $2 || '.%'
+			   )
 			   AND kind != 'external'
 		`+scopeFilter+`
-			 ORDER BY is_exported DESC
+			 ORDER BY
+			   CASE WHEN name ILIKE '%.' || $2 OR COALESCE(package, '') || '.' || name = $2 OR COALESCE(receiver_type, '') || '.' || name = $2 THEN 0 ELSE 1 END,
+			   is_exported DESC, line_start ASC
 			 LIMIT 1
 		`, workspaceID, nameStr).Scan(&id, &name)
 		if err == nil {
@@ -708,8 +717,6 @@ func (s *MCPServer) handleNeighbors(args map[string]interface{}) (interface{}, e
 		"total_outgoing_count": totalOutgoing,
 		"incoming_count":       len(incomingRows),
 		"outgoing_count":       len(outgoingRows),
-		"incoming":             incomingRows,
-		"outgoing":             outgoingRows,
 		"count":                len(results),
 		"returned_count":       len(results),
 		"total_count":          totalBoth,
@@ -718,9 +725,11 @@ func (s *MCPServer) handleNeighbors(args map[string]interface{}) (interface{}, e
 		"has_more":             isTruncated,
 		"status":               "ok",
 		"truncated":            isTruncated,
-		"neighbors":            results,
-		"results":              results,
-		"limit_used":           limit,
+		// Each row appears once; its "direction" field says incoming or
+		// outgoing. Returning the same rows under several keys tripled the
+		// response an agent had to read.
+		"results":    results,
+		"limit_used": limit,
 	}, nil
 }
 

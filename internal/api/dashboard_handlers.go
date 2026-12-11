@@ -19,9 +19,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/myshra777-ai/garuda/internal/buildinfo"
 	"github.com/myshra777-ai/garuda/internal/store"
 	"github.com/myshra777-ai/garuda/internal/tenant"
 	"github.com/myshra777-ai/garuda/internal/types"
+	"github.com/myshra777-ai/garuda/internal/version"
 )
 
 // -----------------------------------------------------------------------------
@@ -31,6 +33,7 @@ import (
 type DashboardData struct {
 	TenantID      string
 	WorkspaceName string
+	Version       string
 }
 
 type HubDTO struct {
@@ -39,7 +42,11 @@ type HubDTO struct {
 	Kind    string `json:"kind"`
 	Package string `json:"package"`
 	Repo    string `json:"repo"`
-	Callers int    `json:"callers"`
+	// Callers is the number of distinct production functions and types
+	// that depend on the symbol; Edges counts every call or type use from
+	// them (one caller can use a symbol many times).
+	Callers int `json:"callers"`
+	Edges   int `json:"edges"`
 }
 
 type AttentionItem struct {
@@ -190,6 +197,8 @@ type WorkspaceStatsResponse struct {
 	LastUpdated           string          `json:"last_updated"`
 	PendingDecisions      int             `json:"pending_decisions"`
 	IdempotencySafeguards int             `json:"idempotency_safeguards"`
+	// Build identifies the exact engine that produced these numbers.
+	Build buildinfo.Info `json:"build"`
 	// Class B runtime metrics. Each carries explicit measurement state.
 	// See MeasuredMetric doc comment above.
 	TokensSavedMetric      MeasuredMetric `json:"tokens_saved_metric"`
@@ -255,6 +264,9 @@ type EntityRecord struct {
 	File     string
 	Exported bool
 	Repo     string
+	// Test is set where the loader asked for it: the entity is declared in
+	// test, fixture, mock or example code.
+	Test bool
 }
 
 // -----------------------------------------------------------------------------
@@ -477,6 +489,8 @@ func (s *Server) HandleDashboard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	escapedWS := template.HTMLEscapeString(data.WorkspaceName)
 	rendered := strings.ReplaceAll(prodDashboardHTML, "{{ .WorkspaceName }}", escapedWS)
+	// The version comes from the build, so the page can never show a stale one.
+	rendered = strings.ReplaceAll(rendered, "{{ .Version }}", template.HTMLEscapeString(version.Version))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(rendered))
 }
@@ -695,14 +709,6 @@ func computeLanguageBreakdown(ctx context.Context, pgStore *store.PostgresStore,
 
 // computeDrift — document ↔ code drift summary.
 //
-// NOTE: this function reads two tables that are keyed differently.
-// document_claims is keyed by workspace name (string); entities is
-// keyed by workspace_id (uuid). If a workspace is ever renamed, the
-// document_claims queries will silently return zero. Fixing this
-// requires adding workspace_id to document_claims — a schema change
-// tracked separately. Until then the workspace name must not change.
-// computeDrift — document ↔ code drift summary.
-//
 // All queries scope by workspace_id. The previous implementation scoped
 // by the workspace name (string), which silently returned zero after a
 // rename because the string in document_claims was left stale while the
@@ -731,28 +737,28 @@ func computeDrift(ctx context.Context, pgStore *store.PostgresStore, workspaceID
 		WHERE workspace_id = $1 AND matched_entity_id IS NULL
 	`, workspaceID).Scan(&d.DocToCodeDriftCount)
 
+	// Code that no document mentions. A symbol counts as mentioned when
+	// its name appears anywhere in a claim subject (case-insensitive),
+	// the same test the earlier per-row ILIKE made. The subjects are
+	// joined into one string first so the check is one strpos per
+	// symbol instead of one ILIKE per (symbol, claim) pair, which took
+	// seconds once a workspace had both a large graph and many claims.
 	_ = pgStore.Pool().QueryRow(ctx, `
-		SELECT COUNT(*)::int FROM entities e
-		WHERE e.workspace_id = $1
-		  AND e.kind IN ('function', 'method', 'struct', 'interface')
-		  AND NOT EXISTS (
-			SELECT 1 FROM document_claims dc
-			WHERE dc.workspace_id = $1
-			  AND dc.subject ILIKE '%' || e.name || '%'
-		  )
-	`, workspaceID).Scan(&d.CodeToDocDriftCount)
-
-	_ = pgStore.Pool().QueryRow(ctx, `
-		SELECT COUNT(*)::int FROM entities e
-		WHERE e.workspace_id = $1
-		  AND e.kind IN ('function', 'method', 'struct', 'interface')
-		  AND e.is_exported = TRUE
-		  AND NOT EXISTS (
-			SELECT 1 FROM document_claims dc
-			WHERE dc.workspace_id = $1
-			  AND dc.subject ILIKE '%' || e.name || '%'
-		  )
-	`, workspaceID).Scan(&d.UndocumentedCode)
+		WITH subj AS (
+			SELECT lower(COALESCE(string_agg(DISTINCT subject, E'\n'), '')) AS s
+			FROM document_claims WHERE workspace_id = $1
+		)
+		SELECT
+			COUNT(*) FILTER (WHERE NOT t.documented)::int,
+			COUNT(*) FILTER (WHERE NOT t.documented AND t.is_exported)::int
+		FROM (
+			SELECT COALESCE(e.is_exported, FALSE) AS is_exported,
+			       subj.s <> '' AND strpos(subj.s, lower(e.name)) > 0 AS documented
+			FROM entities e CROSS JOIN subj
+			WHERE e.workspace_id = $1
+			  AND e.kind IN ('function', 'method', 'struct', 'interface')
+		) t
+	`, workspaceID).Scan(&d.CodeToDocDriftCount, &d.UndocumentedCode)
 
 	_ = pgStore.Pool().QueryRow(ctx, `
 		SELECT COUNT(*)::int FROM document_claims
@@ -931,14 +937,15 @@ func (s *Server) HandleDashboardStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hubRows, err := pgStore.Pool().Query(ctx, `
+		WITH `+store.ProductionCallersCTE()+`
 		SELECT e.id, e.name, e.kind, e.package,
-		       COALESCE(r.name, 'unknown') AS repo, count(c.id) as callers
-		FROM entities e
-		JOIN claims c ON c.to_entity_id = e.id
+		       COALESCE(r.name, 'unknown') AS repo, k.callers AS callers, k.edges AS edges
+		FROM prod_callers k
+		JOIN entities e ON e.id = k.to_entity_id
+		JOIN prod_entities pe ON pe.id = e.id
 		LEFT JOIN repositories r ON r.id = e.repository_id
-		WHERE e.workspace_id = $1 AND e.kind != 'external'
-		GROUP BY e.id, e.name, e.kind, e.package, r.name
-		ORDER BY callers DESC
+		WHERE e.workspace_id = $1 AND e.kind NOT IN ('external', 'package', 'file', 'module')
+		ORDER BY callers DESC, edges DESC, e.name ASC
 		LIMIT 5
 	`, workspaceID)
 	topHubs := make([]HubDTO, 0)
@@ -946,7 +953,7 @@ func (s *Server) HandleDashboardStats(w http.ResponseWriter, r *http.Request) {
 		defer hubRows.Close()
 		for hubRows.Next() {
 			var h HubDTO
-			if err := hubRows.Scan(&h.ID, &h.Name, &h.Kind, &h.Package, &h.Repo, &h.Callers); err == nil {
+			if err := hubRows.Scan(&h.ID, &h.Name, &h.Kind, &h.Package, &h.Repo, &h.Callers, &h.Edges); err == nil {
 				topHubs = append(topHubs, h)
 			}
 		}
@@ -992,6 +999,16 @@ func (s *Server) HandleDashboardStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// What Garuda recorded for this workspace: each repository indexed (with
+	// its commit), each document ingested (with the rules taken from it) and
+	// each saved change check. Before, the Evidence & Ledger page listed only
+	// runtime traces, so a freshly indexed workspace looked empty.
+	recentEvidence = append(recentEvidence, workspaceActivity(ctx, pgStore, workspaceID)...)
+	sort.SliceStable(recentEvidence, func(i, j int) bool { return recentEvidence[i].Timestamp > recentEvidence[j].Timestamp })
+	if len(recentEvidence) > 15 {
+		recentEvidence = recentEvidence[:15]
+	}
+
 	// FIX: read the decision log's current root from merkle_roots, not
 	// the worker's periodic snapshot counter in merkle_snapshots. The
 	// two advance at different rates. The dashboard "block height" is
@@ -1008,7 +1025,9 @@ func (s *Server) HandleDashboardStats(w http.ResponseWriter, r *http.Request) {
 		WHERE tenant_id = $1
 	`, tenantID).Scan(&rootHash, &rootHeight)
 	if rootErr == nil {
-		trustStatus = "Verified"
+		// A root exists; that is an anchor, not a verification. Proofs are
+		// verified per record from the Evidence & Ledger page.
+		trustStatus = "Anchored"
 		latestHash = rootHash
 		latestBlock = rootHeight
 	}
@@ -1021,6 +1040,7 @@ func (s *Server) HandleDashboardStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := WorkspaceStatsResponse{
+		Build:                  buildinfo.Get(),
 		Workspace:              workspaceName,
 		Repositories:           repositories,
 		RepositoriesList:       repoList,
@@ -1603,13 +1623,14 @@ func (s *Server) HandleDashboardPolicies(w http.ResponseWriter, r *http.Request)
 	resp := PolicyEnforcementResponse{
 		Workspace:         workspaceName,
 		LatestEvaluations: []PolicyEvaluationDTO{},
-		FinalDecision:     "ALLOW",
+		FinalDecision:     "NOT CHECKED",
 	}
 
 	if hasCode, _ := workspaceHasIndexedCode(ctx, pgStore, tenantID, workspaceID); hasCode {
 		_ = pgStore.Pool().QueryRow(ctx, `
 			SELECT COUNT(*)::int FROM policies WHERE tenant_id = $1 AND status = 'active'
-		`, tenantID).Scan(&resp.ActivePolicies)
+			  AND (NOT workspace_local OR workspace_id = $2)
+		`, tenantID, workspaceID).Scan(&resp.ActivePolicies)
 	}
 
 	_ = pgStore.Pool().QueryRow(ctx, `
@@ -1638,8 +1659,11 @@ func (s *Server) HandleDashboardPolicies(w http.ResponseWriter, r *http.Request)
 		resp.FinalDecision = "REVIEW"
 	case resp.WarnCount > 0:
 		resp.FinalDecision = "WARN"
-	default:
+	case resp.AllowCount > 0:
 		resp.FinalDecision = "ALLOW"
+	default:
+		// No evaluation recorded: say so instead of showing a pass.
+		resp.FinalDecision = "NOT CHECKED"
 	}
 
 	// Fetch proof bytes alongside the row so we can evaluate AnchorValid

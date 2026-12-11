@@ -143,11 +143,9 @@ func ComputeBlastRadius(
 			if edge.Confidence < cfg.MinConfidence {
 				continue
 			}
-			// epistemic_class column doesn't exist in the database,
-			// so we default to OBSERVATION
-			// if !cfg.IncludeInferred && edge.EpistemicClass == "INFERENCE" {
-			// 	continue
-			// }
+			if !cfg.IncludeInferred && edge.EpistemicClass == "INFERENCE" {
+				continue
+			}
 
 			nextDepth := curr.depth + 1
 			if prevDepth, seen := visited[edge.ConsumerEntityID]; seen && prevDepth <= nextDepth {
@@ -161,16 +159,17 @@ func ComputeBlastRadius(
 			}
 
 			cumulativeConf := curr.cumulativeConf * edge.Confidence
-			// Since epistemic_class doesn't exist, default to OBSERVATION
-			hasInference := curr.hasInference || false
+			// A path is inferred as soon as one of its edges is.
+			hasInference := curr.hasInference || edge.EpistemicClass == "INFERENCE"
 			epistemicClass := "OBSERVATION"
 			if hasInference {
 				epistemicClass = "INFERENCE"
 			}
 
-			newChain := make([]string, len(curr.chain), len(curr.chain)+1)
-			copy(newChain, curr.chain)
-			newChain = append(newChain, consumerMeta.Name)
+			newChain, ok := growChain(curr.chain, consumerMeta.Name)
+			if !ok {
+				continue
+			}
 
 			severity := classifySeverity(edge, consumerMeta, nextDepth, epistemicClass, cumulativeConf)
 

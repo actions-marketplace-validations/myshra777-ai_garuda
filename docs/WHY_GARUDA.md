@@ -1,14 +1,17 @@
 # Why Garuda: the two-minute version for engineering leaders
 
-**AI agents now write a large share of your code, and delivery stability falls as AI adoption rises ([DORA 2024](https://cloud.google.com/blog/products/devops-sre/announcing-the-2024-dora-report)).**
-Garuda checks every AI change against your architecture and business rules, blocks what breaks them, and tells the agent how to fix it.
+AI-assisted engineering makes software changes faster; organizations still need to understand consequences and enforce their own rules. Garuda checks supported changes against approved machine-checkable policies, reports coverage gaps and supplies evidence for review.
 You can see it work on your laptop with one command: `./bin/garuda demo`.
+
+**Engineering evidence:** the historical 12-repository corpus reported 13.4M LOC, 1,014,304 relationships and 36/36 repeatable graph executions per measured batch. A later development candidate reached 100% F1 on 64 known architecture fixtures and 35/35 known retrieval facts. These are scoped results, not universal correctness or customer ROI. [Current benchmark evidence](benchmarks/DECEMBER_2026_UPDATE.md).
+
+![Garuda engineering evidence](../assets/garuda-evidence-dec11.svg)
 
 ---
 
 ## 1. What an unchecked AI change costs
 
-AI changes usually pass the tests. The damage is in what the tests don't check.
+AI changes can pass existing tests while violating assumptions those tests do not cover.
 
 | What goes wrong | What it looks like | What it costs you |
 | :--- | :--- | :--- |
@@ -93,3 +96,7 @@ These tools are good at what they do. Garuda can import your existing ArchUnit, 
 **Want to see what your agents are changing?** [Open an issue](https://github.com/myshra777-ai/garuda/issues/new/choose) and ask for an architecture scan. We help you run Garuda on your own repository, on your machine or in your CI, so your code does not leave your hands. You get a report of the rules your code breaks today and which parts are most at risk.
 
 Garuda is free and open source (Apache 2.0). Start with the [README](../README.md), or read [how the before-and-after check works](TALON.md).
+
+## Durable engineering knowledge
+
+The longer-term opportunity is not merely faster review: preserve why software exists and verify whether historical decisions still apply. The planned Knowledge Base connects authorized requirements and decisions to current code evidence; Harness would help evaluate building, reviving or retiring a feature. This is a roadmap capability, not a shipped enterprise search product. [Vision](../VISION.md) · [Roadmap](../ROADMAP.md).

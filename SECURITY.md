@@ -24,6 +24,10 @@ You will receive an acknowledgement within 72 hours. If the issue is valid, we w
 
 If the issue is not valid, we will explain why and close the report.
 
+## Engineering evidence and disclosure
+
+Public documentation describes capability boundaries and safe workflows rather than sensitive internal investigation records. A passing benchmark or cryptographic receipt is not a security certification. Use defense in depth, appropriate specialist security scanners, restricted credentials, verified build context and required CI gates. Security-relevant reports, affected-version assessment and mitigations follow the private reporting and coordinated advisory process above. See [current limitations](docs/LIMITATIONS.md).
+
 ## Supported versions
 
 Security fixes go into the latest release. Older releases receive a fix only when the issue is critical and the fix is small.
@@ -89,6 +93,10 @@ No advisories have been published as of 2026-09-15.
 
 1. **Zero Fabricated Human Attribution (`GARUDA_MCP_APPROVER`)**: AI agents cannot self-approve business formulas, data reconciliations, or Base Rulebooks. Without an attested `GARUDA_MCP_APPROVER`, mutations are recorded as `PROPOSED_BY_AGENT_AWAITING_HUMAN_CLI_COSIGN`.
 2. **Global Read-Only Enforcement (`GARUDA_MCP_READ_ONLY=true`)**: Blocks all mutating MCP tools across untrusted or exploratory agent sessions.
-3. **Strict Argument Whitelisting (`toolArgWhitelist`)**: Every one of the 54 MCP tools strips unlisted JSON arguments prior to handler execution (`TestToolArgWhitelistCoversAllTools`).
+3. **Strict Argument Whitelisting (`toolArgWhitelist`)**: Every one of the 60 MCP tools strips unlisted JSON arguments prior to handler execution (`TestToolArgWhitelistCoversAllTools`).
 4. **Raw SQL Rejection & Path-Traversal Confinement**: `garuda.query` rejects raw SQL statements (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `DROP`), and `garuda.docs_ingest` / `garuda.synthesize_rulebook` confine file paths to the repository root or `/tmp`.
 5. **Global Host-Path Sanitization (`SanitizeGlobalJSONString`)**: Strips local user home directory prefixes from all serialized MCP JSON responses.
+
+## Planned knowledge integrations
+
+The proposed Knowledge Base introduces additional trust boundaries: connector scopes, tenant isolation, source-level permissions, derived data, revocation, retention and untrusted retrieved content. These are design requirements, not verified controls in a shipped KB. See [design direction](docs/KNOWLEDGE_BASE.md). Existing private vulnerability reporting applies to this work as it develops.

@@ -4,14 +4,14 @@
 <meta charset="UTF-8"> <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#090B10"> <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes"> <link rel="manifest" href="/manifest.json">
-<link rel="icon" type="image/svg+xml" href="/icon.svg"> <title>Garuda — Epistemic Software Intelligence &amp; Active Governance</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg"> <title>Garuda dashboard</title>
 <link rel="stylesheet" href="/static/dashboard.css?v=1.9.7"> </head>
 <body>
 <div class="app"> 
     <aside class="sidebar"> <div class="brand">
             <div class="brand-left"> <div class="brand-mark">G</div>
                 <div class="brand-text"> <div class="brand-name">GARUDA</div>
-                    <div class="brand-subtitle">Software Intelligence v1.9.9</div></div> </div>
+                    <div class="brand-subtitle">{{ .Version }}</div></div> </div>
             <div style="display:flex; gap:5px; align-items:center;"><button class="footer-link-btn" onclick="toggleTheme()" id="theme-toggle-btn" title="Switch Light / Graphite Dark Mode">☀</button><button type="button" class="sidebar-toggle-btn" id="sidebar-collapse-btn" onclick="toggleSidebarCollapse()" title="Collapse Sidebar (⌘B)">«</button></div> </div>
         <div class="user-identity-box" id="sidebar-user-identity">
             <div class="user-identity-top">
@@ -26,14 +26,14 @@
         </div>
         <div class="workspace-switcher-box"> <div class="workspace-mini">
                 <div class="workspace-mini-header"> <div class="workspace-mini-name" id="sidebar-workspace">{{ .WorkspaceName }}</div>
-                    <span class="badge-pill success">synced</span> </div>
+                    <span class="badge-pill neutral" id="sidebar-ws-status">—</span> </div>
                 <div class="workspace-mini-meta" id="sidebar-meta">Loading workspace index...</div> <select id="workspace-picker" class="workspace-picker" onchange="switchWorkspace(this.value)" aria-label="Switch workspace"></select> <button type="button" class="ws-create-btn" onclick="openCreateWorkspaceModal()" title="Create a new workspace or index a repository from the Dashboard">+ New Workspace</button>
             </div></div> <button class="cmd-trigger-btn" onclick="openCommandPalette()">
-            <span>⌕ Jump or run command…</span> <span class="kbd-chip">⌘K</span>
+            <span>⌕ Jump or run command…</span> <span class="kbd-chip kbd-mod-k">⌘K</span>
         </button> <nav class="sidebar-nav" aria-label="Primary Working Surfaces">
             <button class="nav-btn active" data-surface="about" onclick="showView('about')"> <span class="nav-btn-left"><span class="nav-num">00</span><span>About Garuda</span></span> <span class="nav-badge" id="nav-badge-about" style="background:var(--brand-accent-soft); color:var(--brand-accent-ink);">Home</span> </button>
 <button class="nav-btn" data-surface="workspace" onclick="showView('workspace')"> <span class="nav-btn-left"><span class="nav-num">01</span><span>Overview</span></span>
-                <span class="nav-badge" id="nav-badge-overview">Live</span> </button>
+                <span class="nav-badge" id="nav-badge-overview">—</span> </button>
             <button class="nav-btn" data-surface="search" onclick="showView('search')"> <span class="nav-btn-left"><span class="nav-num">02</span><span>Explore Index</span></span>
                 <span class="kbd-chip">/</span> </button>
             <button class="nav-btn" data-surface="graph" onclick="showView('graph')"> <span class="nav-btn-left"><span class="nav-num">03</span><span>Architecture Map</span></span>
@@ -41,20 +41,28 @@
             <button class="nav-btn" data-surface="docsgraph" onclick="showView('docsgraph')"> <span class="nav-btn-left"><span class="nav-num">04</span><span>Docs &amp; Rules Graph</span></span>
                 <span class="nav-badge" id="nav-badge-docsgraph">0 Docs</span> </button>
             <button class="nav-btn" data-surface="talon" onclick="showView('talon')"> <span class="nav-btn-left"><span class="nav-num">05</span><span>Talon &amp; Risk Hub</span></span>
-                <span class="nav-badge" id="nav-badge-talon">Guard</span> </button>
+                <span class="nav-badge" id="nav-badge-talon">—</span> </button>
             <button class="nav-btn" data-surface="review" onclick="showView('review')"> <span class="nav-btn-left"><span class="nav-num">06</span><span>Change Review</span></span>
-                <span class="nav-badge" id="nav-badge-review">Gate</span> </button>
+                <span class="nav-badge" id="nav-badge-review">—</span> </button>
             <button class="nav-btn" data-surface="governance" onclick="showView('governance')"> <span class="nav-btn-left"><span class="nav-num">07</span><span>Evidence &amp; Ledger</span></span>
-                <span class="nav-badge" id="nav-badge-ledger">#1</span> </button>
+                <span class="nav-badge" id="nav-badge-ledger">—</span> </button>
             <button class="nav-btn" data-surface="agents" onclick="showView('agents')"> <span class="nav-btn-left"><span class="nav-num">08</span><span>Agents &amp; Sessions</span></span>
                 <span class="nav-badge" id="nav-badge-agents">0</span> </button>
             <button class="nav-btn" data-surface="audit" onclick="showView('audit')"> <span class="nav-btn-left"><span class="nav-num">09</span><span>Data &amp; Logic Audit</span></span>
-                <span class="nav-badge" id="nav-badge-audit">Clean</span> </button>
+                <span class="nav-badge" id="nav-badge-audit">—</span> </button>
             <button class="nav-btn" data-surface="decisions" onclick="showView('decisions')"> <span class="nav-btn-left"><span class="nav-num">§</span><span>Decision Lineage</span></span>
                 <span class="nav-badge" id="nav-badge-decisions">0</span> </button>
+            <div class="nav-group-label">Upgrade</div>
+            <button class="nav-btn" data-surface="teams" onclick="showView('teams')"> <span class="nav-btn-left"><span class="nav-num">T</span><span>Garuda Teams</span></span>
+                <span class="nav-badge plan-badge" id="nav-badge-teams" data-state="locked"><span class="plan-lock" aria-hidden="true"></span>Locked</span> </button>
+            <button class="nav-btn" data-surface="harness" onclick="showView('harness')"> <span class="nav-btn-left"><span class="nav-num">H</span><span>Garuda Harness</span></span>
+                <span class="nav-badge plan-badge" id="nav-badge-harness" data-state="locked"><span class="plan-lock" aria-hidden="true"></span>Locked</span> </button>
+            <button class="nav-btn" data-surface="cloud" onclick="openCloudPanelOrGate()"> <span class="nav-btn-left"><span class="nav-num">C</span><span>Cloud Intelligence</span></span>
+                <span class="nav-badge plan-badge" id="nav-badge-cloud" data-state="locked"><span class="plan-lock" aria-hidden="true"></span>Locked</span> </button>
+            <button class="nav-btn" data-surface="plans" onclick="showView('plans')"> <span class="nav-btn-left"><span class="nav-num">+</span><span>Compare plans</span></span> </button>
         </nav> <div class="sidebar-footer">
             <div class="trust-mini"> <span class="trust-dot"></span>
-                <span id="sidebar-trust-label">RFC 6962 Ledger Verified</span> </div>
+                <span id="sidebar-trust-label">Checking ledger…</span> </div>
             <div class="sidebar-footer-actions"> <button type="button" class="footer-link-btn" onclick="openAPISpecModal()">API Spec</button>
                 <button type="button" class="footer-link-btn" onclick="openContractModal()">Talon Contract</button> <form method="POST" action="/logout" style="margin:0;">
                     <button type="submit" class="footer-link-btn">Sign out</button> </form>
@@ -62,22 +70,22 @@
          
     <section class="main">
         <header class="topbar">
-            <div class="topbar-breadcrumbs"> <button type="button" class="sidebar-toggle-btn" id="topbar-sidebar-toggle" onclick="toggleSidebarCollapse()" title="Toggle Sidebar (⌘B)" style="margin-right:4px;">☰</button> <span class="crumb-root" style="cursor:pointer;" onclick="showView('workspace')">Workspace</span>
+            <div class="topbar-breadcrumbs"> <button type="button" class="sidebar-toggle-btn" id="topbar-sidebar-toggle" onclick="toggleSidebarCollapse()" title="Toggle sidebar" style="margin-right:4px;">☰</button> <span class="crumb-root" style="cursor:pointer;" onclick="showView('workspace')">Workspace</span>
                 <span class="crumb-sep">/</span> <span class="crumb-ws" id="workspace-breadcrumb">{{ .WorkspaceName }}</span>
                 <span class="crumb-sep">/</span> <span class="crumb-surface" id="topbar-surface-name">00 — About Garuda</span>
             </div> <div class="global-search">
-                <span class="search-icon">⌕</span> <input id="global-search" class="search-input" placeholder="Search symbols, ADRs, policies, risk hubs, or press ⌘K..." autocomplete="off">
-                <span class="search-shortcut" style="cursor:pointer;" onclick="openCommandPalette()">⌘K</span> </div>
+                <span class="search-icon">⌕</span> <input id="global-search" class="search-input" placeholder="Search code, docs and rules" autocomplete="off">
+                <span class="search-shortcut kbd-mod-k" style="cursor:pointer;" onclick="openCommandPalette()">⌘K</span> </div>
             <div class="topbar-right"> <div class="live-pill" id="honest-system-pill" style="cursor:pointer;" onclick="showView('talon')" title="Click to inspect Talon &amp; Risk Hub">
-                    <span class="live-dot" id="honest-system-dot"></span> <span id="honest-system-text">Static AST synced</span>
-                </div> <button class="btn-secondary" id="topbar-team-btn" style="height:30px; font-size:11.5px;" onclick="openTeamInviteModal()">👥 Team &amp; Invite Code</button> <button class="btn-secondary" style="height:30px; font-size:11.5px;" onclick="openCreateWorkspaceModal()">✦ + New Workspace</button> <button class="btn-primary" style="height:30px; font-size:11.5px;" onclick="openIngestRepoModal()">🔗 + Index Repo URL</button> <button class="btn-secondary" onclick="openIngestDocModal()">+ Ingest Doc / Rule</button>
+                    <span class="live-dot" id="honest-system-dot"></span> <span id="honest-system-text">Loading…</span>
+                </div> <button class="btn-secondary" id="topbar-team-btn" style="height:30px; font-size:11.5px;" onclick="openTeamInviteModal()">Team &amp; invite</button> <button class="btn-primary" style="height:30px; font-size:11.5px;" onclick="openIngestRepoModal()">Index Repo URL</button> <button class="btn-secondary" style="height:30px; font-size:11.5px;" onclick="openIngestDocModal()">Add doc or rule</button> <button class="btn-secondary" style="height:30px; font-size:11.5px;" onclick="openExportCenterModal()" title="Download summary or filtered paid reports">Reports &amp; Exports</button>
                 <button class="refresh-button" onclick="refreshAllWithToast()">↻ Refresh</button> </div>
         </header> <nav class="tab-strip" role="tablist">
             <button class="tab active" data-tab="about" role="tab" aria-selected="true" onclick="showView('about')">00 About Garuda</button> <button class="tab" data-tab="workspace" role="tab" aria-selected="false" onclick="showView('workspace')">01 Overview</button> <button class="tab" data-tab="search" role="tab" aria-selected="false" onclick="showView('search')">02 Explore</button>
             <button class="tab" data-tab="graph" role="tab" aria-selected="false" onclick="showView('graph')">03 Arch Map</button> <button class="tab" data-tab="docsgraph" role="tab" aria-selected="false" onclick="showView('docsgraph')">04 Docs &amp; Rules Graph</button>
             <button class="tab" data-tab="talon" role="tab" aria-selected="false" onclick="showView('talon')">05 Talon &amp; Risk Hub</button> <button class="tab" data-tab="review" role="tab" aria-selected="false" onclick="showView('review')">06 Change Review</button>
             <button class="tab" data-tab="governance" role="tab" aria-selected="false" onclick="showView('governance')">07 Evidence</button> <button class="tab" data-tab="agents" role="tab" aria-selected="false" onclick="showView('agents')">08 Agents</button>
-            <button class="tab" data-tab="audit" role="tab" aria-selected="false" onclick="showView('audit')">09 Data &amp; Logic Audit</button> <button class="tab" data-tab="decisions" role="tab" aria-selected="false" onclick="showView('decisions')">ADR Lineage</button>
+            <button class="tab" data-tab="audit" role="tab" aria-selected="false" onclick="showView('audit')">09 Data &amp; Logic Audit</button> <button class="tab" data-tab="decisions" role="tab" aria-selected="false" onclick="showView('decisions')">ADR Lineage</button> <button class="tab paid-gated" data-tab="cloud" data-paid-feature="cloud" role="tab" aria-selected="false" onclick="openCloudPanelOrGate()">Cloud Intelligence <span class="paid-lock-pill">Paid</span></button>
         </nav> <main class="content page">
                  
             <section id="view-about" class="surface active about-landing">
@@ -85,7 +93,7 @@
         <div class="about-sticky-inner">
             <div style="display:flex; align-items:center; gap:12px;">
                 <span class="about-serif-brand" onclick="scrollToAboutSection('about-hero')">Garuda</span>
-                <span class="badge-pill neutral mono" style="font-size:10.5px;">v1.9.9 Editorial Guide</span>
+                <span class="badge-pill neutral mono" style="font-size:10.5px;">{{ .Version }}</span>
             </div>
             <div class="about-nav-pills" role="navigation" aria-label="About Garuda Sections">
                 <span class="about-nav-label">Explore</span>
@@ -107,7 +115,7 @@
         <div class="about-container">
             <div class="about-hero-grid">
                 <div>
-                    <div class="about-kicker"><span class="issue-kicker-dot"></span><span>GARUDA · EPISTEMIC SOFTWARE INTELLIGENCE &amp; ACTIVE GOVERNANCE</span></div>
+                    <div class="about-kicker"><span class="issue-kicker-dot"></span><span>GARUDA · SOFTWARE CHANGE CONTROL &amp; AGENT ORCHESTRATION</span></div>
                     <h1 class="about-serif-h1">
                         <span class="stagger-word" style="animation-delay:0ms;">Your</span>
                         <span class="stagger-word" style="animation-delay:60ms;">signal.</span>
@@ -117,7 +125,7 @@
                         <span class="muted-clause stagger-word" style="animation-delay:320ms;">provable.</span>
                     </h1>
                     <p class="about-hero-lead">
-                        Garuda unifies compiler ASTs, architectural decision records, multi-team formula weights, and fail-closed AI coding guardrails into one cryptographically anchored truth graph.
+                        The control plane for AI-driven software change. Understand every system, govern every change, and orchestrate every agent—with deterministic AST, contract, and live OTel verification.
                     </p>
                     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
                         <button type="button" class="about-cta-dark" onclick="showView('workspace')">Enter Command Center →</button> <button type="button" class="about-cta-light" onclick="openCreateWorkspaceModal()">✦ + Create New Workspace</button>
@@ -169,7 +177,7 @@
                 </div>
             </div>
             <div style="text-align:center; font-size:12px; color:var(--about-muted); margin-bottom:56px;">
-                10 specialized working surfaces · 54 deterministic MCP tools · RFC 6962 cryptographic provenance
+                10 specialized working surfaces · 60 deterministic MCP tools · RFC 6962 cryptographic provenance
             </div>
 
             <div class="about-section-center reveal-on-scroll">
@@ -368,7 +376,7 @@
                         </div>
                     </div>
                     <div class="terminal-box" style="font-size:11.5px;">
-                        <div style="color:#4ADE80; font-weight:700; margin-bottom:6px;">🦅 GARUDA TALON PRE-EDIT BRIEFING</div>
+                        <div style="color:#4ADE80; font-weight:700; margin-bottom:6px;">🦅 GARUDA TALON PRE-EDIT BRIEFING <span style="color:#94A3B8; font-weight:500;">(example)</span></div>
                         <div>Target:   internal/store/merkle_v1.go (AppendLeafAndSealTx)</div>
                         <div>Tier:     HIGH_SEVERE (18 direct callers · ~60 transitive)</div>
                         <div>Rules:    ADR-0002 (RFC 6962 Canonical Merkle Layer)</div>
@@ -513,7 +521,7 @@
                     Every command, scannable. <span class="muted-clause">Click any command to copy.</span>
                 </h2>
                 <p class="about-section-desc">
-                    Use Garuda directly from your terminal or let Cursor, Claude Code, and Windsurf invoke its 54 deterministic MCP tools automatically.
+                    Use Garuda directly from your terminal or let Cursor, Claude Code, and Windsurf invoke its 60 deterministic MCP tools automatically.
                 </p>
                 <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap; margin-top:20px;" id="about-cmd-filters">
                     <button type="button" class="filter-pill active" onclick="filterAboutCommands('ALL', this)">All Commands</button>
@@ -751,7 +759,7 @@
                     <div>
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                             <span style="font-weight:700; font-size:13.5px;">0.0–1.0 Weight &amp; RFC 6962 Anchor</span>
-                            <span class="merkle-chip">block #52</span>
+                            <span class="merkle-chip">block #N</span>
                         </div>
                         <div style="font-size:12.5px; color:var(--about-muted); line-height:1.6;">
                             <strong>0.0–1.0 Weight:</strong> Context-aware priority for competing team formulas (0.70 active team vs 0.10 others). <strong>Merkle Anchor:</strong> Tamper-evident SHA-256 epoch root + build-context receipt.
@@ -766,7 +774,38 @@
     <div class="about-section" id="about-quickstart" style="border-bottom:none; padding-bottom:32px;">
         <div class="about-container">
             <div class="about-section-center reveal-on-scroll">
-                <div class="about-kicker">5.0 — QUICK-START WALKTHROUGH</div>
+                
+<div id="about-platform-tiers-v15" style="margin:26px auto;max-width:1060px;padding:20px 22px;background:var(--surface,#fff);border:1px solid var(--border,#e2e2da);border-radius:14px;">
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+    <div>
+      <div class="wb-pane-kicker">THE GARUDA PLATFORM · 4 INTEGRATED PLANES</div>
+      <h2 style="margin:3px 0 0;font-size:18px;">Code Truth, Org Governance, Cloud Intelligence &amp; Bounded Agent Orchestration</h2>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn-secondary" onclick="openExportCenterModal()">Reports &amp; Exports</button>
+      <button type="button" class="btn-primary" onclick="showView('plans')">Compare Plans →</button>
+    </div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;font-size:12px;line-height:1.5;">
+    <div style="padding:12px;border:1px solid var(--border,#e2e2da);border-radius:10px;background:var(--bg,#f7f7f3);">
+      <div style="font-weight:700;color:var(--text,#191b19);margin-bottom:4px;">Garuda Engine <span style="color:#166534;font-size:10.5px;">(Free)</span></div>
+      <div style="color:var(--text-2,#4a4d48);">60 MCP tools, AST graph, P5 contract scan, P6 overview, P7 OTel reconcile, Merkle receipts, Detailed Summary PDF.</div>
+    </div>
+    <div style="padding:12px;border:1px solid var(--border,#e2e2da);border-radius:10px;background:var(--bg,#f7f7f3);">
+      <div style="font-weight:700;color:var(--text,#191b19);margin-bottom:4px;">Garuda Teams <span style="color:#854d0e;font-size:10.5px;">($35/dev/mo)</span></div>
+      <div style="color:var(--text-2,#4a4d48);">PR Change Briefs, P4 multi-repo org graph, Slack/MS Teams/Outlook alerts, P9 compliance, P11 history &amp; filtered reports.</div>
+    </div>
+    <div style="padding:12px;border:1px solid var(--border,#e2e2da);border-radius:10px;background:var(--bg,#f7f7f3);">
+      <div style="font-weight:700;color:var(--text,#191b19);margin-bottom:4px;">Cloud Intelligence <span style="color:#854d0e;font-size:10.5px;">(Paid)</span></div>
+      <div style="color:var(--text-2,#4a4d48);">Deterministic AWS/IaC graph, Code-to-IAM checks, 3-way drift, collapsible brief &amp; defensive attacker-impact analysis.</div>
+    </div>
+    <div style="padding:12px;border:1px solid var(--border,#e2e2da);border-radius:10px;background:var(--bg,#f7f7f3);">
+      <div style="font-weight:700;color:var(--text,#191b19);margin-bottom:4px;">Garuda Harness <span style="color:#334155;font-size:10.5px;">($65 Platform)</span></div>
+      <div style="color:var(--text-2,#4a4d48);">4-role leased agent orchestration, monotonic repair loops, zero-transcript RunManifest v1 &amp; human-ratified firewall.</div>
+    </div>
+  </div>
+</div>
+<div class="about-kicker">5.0 — QUICK-START WALKTHROUGH</div>
                 <h2 class="about-serif-h2">
                     How to get started <span class="muted-clause">in five minutes</span>
                 </h2>
@@ -842,12 +881,12 @@
 
 <section id="view-overview" class="surface" style="display:none;">
                 <div class="issue-kicker"> <span class="issue-kicker-dot"></span>
-                    <span>01 · SYSTEM COMMAND CENTER · WORKSPACE {{ .WorkspaceName }}</span> <span>·</span>
+                    <span>01 · OVERVIEW · {{ .WorkspaceName }}</span> <span>·</span>
                     <span id="overview-updated-at">Syncing state…</span> </div>
                 <div class="card" style="padding:20px 24px; margin-bottom:16px; display:flex; align-items:center; justify-content:space-between; gap:20px; flex-wrap:wrap;">
                     <div style="flex:1; min-width:280px;"> <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px; flex-wrap:wrap;">
-                            <h1 class="hero-title" style="font-size:22px;">System Integrity &amp; Architectural Pulse</h1> <span class="badge-pill success" id="policy-final-decision-badge">ALLOW</span>
-                            <span class="merkle-chip" id="policy-latest-anchor">block #1</span> </div>
+                            <h1 class="hero-title" style="font-size:22px;">Workspace overview</h1> <span class="badge-pill neutral" id="policy-final-decision-badge">—</span>
+                            <span class="merkle-chip" id="policy-latest-anchor">—</span> </div>
                         <div class="hero-subtitle" id="overview-narrative">Garuda connects your architecture docs (ADRs &amp; specs), declarative policies, compiler ASTs, and active AI coding agent guardrails (Talon) into one verifiable graph.</div></div> <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                         <button class="btn-secondary" onclick="showView('docsgraph')">✦ Docs &amp; Rulebook</button> <button class="btn-secondary" onclick="showView('talon')">🛡️ Talon &amp; Risk Hub</button>
                         <button class="btn-secondary" onclick="showView('audit')">⚖️ Data &amp; Logic Audit</button> <button class="btn-primary" onclick="showView('review')">Change Review →</button>
@@ -864,7 +903,7 @@
                         <div class="metric-header"> <span>02 · Epistemic &amp; Policy Gate</span>
                             <span class="badge-pill info" id="epistemic-mode-badge">3-State</span> </div>
                         <div style="display:flex; align-items:baseline; gap:8px;"> <span class="metric-hero-value" id="stat-supported">—</span>
-                            <span style="font-size:12px; color:var(--text-muted);">of <span id="pulse-total-claims">—</span> claims (<span id="stat-active-policies">—</span> rules)</span> </div>
+                            <span style="font-size:12px; color:var(--text-muted);">of <span id="pulse-total-claims">—</span> claims (<span id="stat-active-policies">—</span> policies)</span> </div>
                         <div class="pulse-bar-track"> <div id="bar-supported" style="background:var(--accent-emerald); width:0%;"></div>
                             <div id="bar-unverified" style="background:var(--accent-amber); width:100%;"></div> <div id="bar-contradicted" style="background:var(--accent-crimson); width:0%;"></div></div>
                         <div class="metric-meta-row"> <span><strong class="mono" id="stat-unverified">—</strong> unverified (<span id="stat-unverified-desc">awaiting runtime</span>)</span>
@@ -928,21 +967,19 @@
                  
             <section id="view-search" class="surface search-view" style="display:none;">
                 <div class="issue-kicker"> <span class="issue-kicker-dot"></span>
-                    <span>02 · SEMANTIC CODEBASE EXPLORER</span> </div>
+                    <span>02 · EXPLORE</span> </div>
                 <div class="hero"> <div>
-                        <h1 class="hero-title">Explore the semantic index.</h1> <div class="hero-subtitle">Search repositories, packages, functions, methods, structs, and interfaces with instant architectural preview.</div></div>
+                        <h1 class="hero-title">Explore the code</h1> <div class="hero-subtitle">Search the indexed functions, types, packages and files, and see who calls each one.</div></div>
                     <div style="display:flex; gap:8px;"> <button class="btn-secondary" onclick="performSearch('')">Show Top Symbols</button>
                         <button class="btn-primary" onclick="showView('graph')">Open Architecture Map →</button> </div></div>
                 <div class="card" style="padding:16px 20px; margin-bottom:16px;">
-                    <div style="display:flex; gap:8px;"> <input id="search-page-input" class="form-input" style="height:38px;" placeholder="Search symbols, packages, files, functions, methods (e.g., Engine, RunGuard, AppendLeafAndSealTx)...">
+                    <div style="display:flex; gap:8px;"> <input id="search-page-input" class="form-input" style="height:38px;" placeholder="Search functions, types, packages and files">
                         <button class="btn-primary" style="height:38px; padding:0 18px;" onclick="performSearch(document.getElementById('search-page-input').value)">Search</button> </div>
                     <input id="quick-search" type="hidden"> <div class="arch-pill-bar" style="margin-top:12px;">
                         <div class="pill-group" id="search-kind-filters"> <button class="filter-pill active" data-kind="all" onclick="setSearchKindFilter('all')">All Objects</button>
                             <button class="filter-pill" data-kind="function" onclick="setSearchKindFilter('function')">Functions &amp; Methods</button> <button class="filter-pill" data-kind="struct" onclick="setSearchKindFilter('struct')">Structs &amp; Interfaces</button>
                             <button class="filter-pill" data-kind="package" onclick="setSearchKindFilter('package')">Packages</button> </div>
-                        <div class="quick-hints" style="margin-top:0;"> <button class="hint" onclick="runHint('Engine')">Engine</button>
-                            <button class="hint" onclick="runHint('RunGuard')">RunGuard</button> <button class="hint" onclick="runHint('CompileContract')">CompileContract</button>
-                            <button class="hint" onclick="runHint('AppendLeafAndSealTx')">AppendLeafAndSealTx</button> </div></div>
+                        <div class="quick-hints" id="search-hints" style="margin-top:0;" aria-label="Most depended-on code in this workspace"></div></div>
                 </div>
                 <div class="card" style="display:grid; grid-template-columns:1.15fr 1fr; min-height:520px; overflow:hidden;">
                     <div class="search-results-col"> <div class="sub-header">
@@ -1015,17 +1052,22 @@
                  
             <section id="view-docs-graph" class="surface" style="display:none;">
                 <div class="issue-kicker"> <span class="issue-kicker-dot"></span>
-                    <span>04 · DOCUMENT-TO-CODE &amp; GUARDRAILS GRAPH</span> </div>
+                    <span>04 · DOCS &amp; RULES</span> </div>
                 <div class="card" style="padding:16px 20px; margin-bottom:16px;">
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:14px;"> <div>
                             <h1 class="hero-title" style="font-size:20px;">Docs, Specs &amp; Base Rulebook Graph</h1> <div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                                 <span><strong class="mono" id="dg-stat-total-docs">0</strong> documents (<span id="dg-stat-docs-foot">0 ADRs · 0 Specs · 0 Policies</span>)</span> <span>·</span>
                                 <span><strong class="mono" id="dg-stat-total-comps">0</strong> extracted rules</span> <span>·</span>
                                 <span><strong class="mono" id="dg-stat-code-nodes">0</strong> code symbols (<span id="dg-stat-edges">0</span> edges)</span> <span>·</span>
-                                <span><strong class="mono" id="dg-stat-enforced">0</strong> enforced</span> <span class="badge-pill info" id="dg-stat-doc-breakdown" style="display:none;">ADRs · Specs · Policies</span>
-                                <span class="badge-pill success" id="dg-stat-verdict-badge">ENFORCED</span> </div></div>
-                        <div style="display:flex; gap:8px; flex-wrap:wrap;"> <button class="btn-secondary" onclick="rescanWorkspaceDocs()">↻ Re-Scan Docs</button>
-                            <button class="btn-primary" onclick="openIngestDocModal()">+ Ingest Document / ADR</button> </div></div>
+                                <span><strong class="mono" id="dg-stat-enforced">0</strong> hold</span> · <span><strong class="mono" id="dg-stat-broken">0</strong> broken</span> <span class="badge-pill info" id="dg-stat-doc-breakdown" style="display:none;">ADRs · Specs · Policies</span>
+                                <span class="badge-pill neutral" id="dg-stat-verdict-badge">—</span> </div>
+                                <div class="sub-subtitle" id="dg-stat-coverage" style="display:none; margin-top:6px;"></div></div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <button class="btn-secondary" id="btn-paid-agent-brief" data-paid-product="teams" onclick="requirePaidFeature('teams', 'AI Onboarding Brief (P12)', openOnboardingBriefModal)" title="Generate P12 first-connect AI onboarding brief">✦ Agent Brief<span class="paid-lock-pill" data-lock-pill="teams">Teams</span></button>
+                            <button class="btn-secondary" id="btn-paid-draft-adr" data-paid-product="teams" onclick="requirePaidFeature('teams', 'Draft ADR & Companion Policy (P12)', openDraftADRModal)" title="Draft a MADR Markdown ADR and companion YAML policy for human approval">✎ Draft ADR<span class="paid-lock-pill" data-lock-pill="teams">Teams</span></button>
+                            <button class="btn-secondary" onclick="rescanWorkspaceDocs()">↻ Re-Scan Docs</button>
+                            <button class="btn-primary" onclick="openIngestDocModal()">+ Ingest Document / ADR</button>
+                        </div></div>
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;"> <div class="surface-tabs" role="tablist">
                             <button class="surface-tab-btn active" onclick="switchSurfaceSubTab('view-docs-graph', 'dg-pane-graph', this)">01 · Interactive 4-Tier Graph</button> <button class="surface-tab-btn" onclick="switchSurfaceSubTab('view-docs-graph', 'dg-pane-rulebook', this)">02 · Base Rulebook Studio</button>
                             <button class="surface-tab-btn" onclick="switchSurfaceSubTab('view-docs-graph', 'dg-pane-docs', this)">03 · Ingested Documents</button> <button class="surface-tab-btn" onclick="switchSurfaceSubTab('view-docs-graph', 'dg-pane-matrix', this)">04 · Extracted Rules Matrix (<span id="dg-table-count-chip">0</span>)</button>
@@ -1079,18 +1121,18 @@
                  
             <section id="view-talon" class="surface" style="display:none;">
                 <div class="issue-kicker"> <span class="issue-kicker-dot"></span>
-                    <span>05 · GARUDA TALON &amp; ARCHITECTURAL RISK HUB</span> </div>
+                    <span>05 · TALON &amp; RISK HUB</span> </div>
                 <div class="card" style="padding:16px 20px; margin-bottom:16px;">
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:14px;"> <div>
                             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;"> <h1 class="hero-title" style="font-size:20px;">Garuda Talon &amp; Risk Hub</h1>
-                                <span class="badge-pill success" id="talon-mode-badge">FAIL-CLOSED</span> <span class="badge-pill success" id="talon-verdict-pill">ALLOW</span>
-                                <span class="badge-pill critical" id="talon-crit-badge">4 CRITICAL</span> <span class="merkle-chip" id="talon-merkle-chip">block #52</span>
+                                <span class="badge-pill success" id="talon-mode-badge">FAIL-CLOSED</span> <span class="badge-pill neutral" id="talon-verdict-pill">—</span>
+                                <span class="badge-pill neutral" id="talon-crit-badge">—</span> <span class="merkle-chip" id="talon-merkle-chip">—</span>
                             </div> <div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                                <span><strong class="mono" id="talon-hooks-count">6 / 6</strong> active IDE &amp; Git hooks</span> <span>·</span>
+                                <span><strong class="mono" id="talon-hooks-count">—</strong> active IDE &amp; Git hooks</span> <span>·</span>
                                 <span><strong class="mono" id="talon-total-hubs">15</strong> risk hotspots (<strong class="mono" id="talon-high-count">5</strong> HIGH)</span> <span>·</span>
-                                <span><strong class="mono" id="talon-netnew-count">0</strong> net-new violations (<span id="talon-baseline-count">0</span> baseline · <span id="talon-adr-contra-count">0</span> ADR · <span id="talon-duration-ms">18ms</span>)</span> </div></div>
+                                <span><strong class="mono" id="talon-netnew-count">0</strong> net-new violations (<span id="talon-baseline-count">0</span> baseline · <span id="talon-adr-contra-count">0</span> ADR · <span id="talon-duration-ms">—</span>)</span> </div></div>
                         <div style="display:flex; gap:8px; flex-wrap:wrap;"> <button class="btn-secondary" onclick="openContractModal()">📄 Contract</button>
-                            <button class="btn-secondary" onclick="installTalonHooksFromUI()">🔧 Sync Hooks</button> <button class="btn-secondary" onclick="runTalonCheckFromUI('simulate_violation')">⚡ Simulate Violation</button>
+                            <button class="btn-secondary" onclick="installTalonHooksFromUI()">Install hooks</button> <button class="btn-secondary" onclick="runTalonCheckFromUI('simulate_violation')" title="Shows a made-up blocked change so you can see what a BLOCK looks like. Not your code.">Example BLOCK</button>
                             <button class="btn-primary" onclick="runTalonCheckFromUI('run_guard')">▶ Run Diff Check</button> </div></div>
                     <div class="surface-tabs" role="tablist"> <button class="surface-tab-btn active" onclick="switchSurfaceSubTab('view-talon', 'talon-pane-gate', this)">01 · Live Enforcement Gate &amp; Hooks</button>
                         <button class="surface-tab-btn" onclick="switchSurfaceSubTab('view-talon', 'talon-pane-risk', this)">02 · Risk Hub Leaderboard &amp; Surface Criticality</button> <button class="surface-tab-btn" onclick="switchSurfaceSubTab('view-talon', 'talon-pane-matrix', this)">03 · Deterministic Build Matrix &amp; Receipt</button>
@@ -1099,17 +1141,16 @@
                     <div id="talon-pane-gate" class="surface-tab-pane active"> <div class="two-column" style="margin-bottom:0;">
                             <div> <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
                                     <div class="sub-title">Live Talon Enforcement Gate &amp; Self-Repair Simulator</div> <div style="display:flex; gap:6px;">
-                                        <button class="btn-secondary" onclick="runTalonCheckFromUI('run_guard')">Check Clean Diff</button> <button class="btn-secondary" style="color:var(--red);" onclick="runTalonCheckFromUI('simulate_violation')">Simulate BLOCK</button>
+                                        <button class="btn-secondary" onclick="runTalonCheckFromUI('run_guard')">Run diff check</button> <button class="btn-secondary" onclick="runTalonCheckFromUI('simulate_violation')" title="A made-up example, not your code.">Example BLOCK</button>
                                     </div></div> <div class="terminal-box" id="talon-terminal-box">
                                     <div class="talon-terminal-header"> <span>🦅 GARUDA TALON ACTIVE GUARD</span>
-                                        <span id="talon-term-status" style="color:#4ADE80;">OUTCOME: ALLOW</span> </div>
+                                        <span id="talon-term-status" style="color:#CBD5E1;">OUTCOME: —</span> </div>
                                     <div id="talon-term-body"> <div>Workspace: <strong style="color:#FFF;">{{ .WorkspaceName }}</strong></div>
-                                        <div>Diff Scope: 0 file(s), 0 touched symbol(s) (clean working tree)</div> <div>Blast Radius: 0 affected entities (CRITICAL=0, HIGH=0)</div>
-                                        <div>Violations: Net-New=0 | Baseline=0 | ADR Contradictions=0</div></div> <div class="talon-prompt-box" id="talon-repair-prompt-box">GARUDA TALON ENFORCEMENT GATE: WORKSPACE CLEAN (ALLOW)</div>
+                                        <div>Loading the last check…</div></div> <div class="talon-prompt-box" id="talon-repair-prompt-box">Loading…</div>
                                     <div style="margin-top:10px; display:flex; justify-content:flex-end;"> <button class="btn-secondary" onclick="copyTalonRepairPrompt()">📋 Copy Self-Repair Prompt</button>
                                     </div></div> </div>
                             <div> <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                                    <div class="sub-title">Active IDE, MCP &amp; Git Enforcement Hooks</div> <button class="btn-primary" onclick="installTalonHooksFromUI()">Sync All Hooks</button>
+                                    <div class="sub-title">Active IDE, MCP &amp; Git Enforcement Hooks</div> <button class="btn-primary" onclick="installTalonHooksFromUI()">Install hooks</button>
                                 </div> <div id="talon-hooks-list" style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px;"></div></div>
                         </div></div> <div id="talon-pane-risk" class="surface-tab-pane">
                         <div style="margin-bottom:20px;"> <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -1117,14 +1158,16 @@
                                     <div class="sub-subtitle">Freezes mission-critical surfaces while allowing informed trade-offs on non-blocking features.</div></div> <button class="btn-secondary" onclick="showView('audit')">⚖️ Formula Weights →</button>
                             </div> <div id="criticality-tiers-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:12px;"></div></div>
                         <div> <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
-                                <div class="sub-title">Architectural Risk Hub &amp; Blast-Radius Leaderboard</div> <div class="pill-group" id="risk-tier-filters">
-                                    <button class="filter-pill active" onclick="filterRiskHubs('ALL', this)">All Risk Tiers</button> <button class="filter-pill" onclick="filterRiskHubs('CRITICAL', this)">Critical (80+)</button>
-                                    <button class="filter-pill" onclick="filterRiskHubs('HIGH', this)">High (65–79)</button> <button class="filter-pill" onclick="filterRiskHubs('MEDIUM', this)">Medium (&lt;65)</button>
+                                <div> <div class="sub-title">Dependency Hubs: Centrality &amp; Blast Radius</div>
+                                    <div class="sub-subtitle" id="risk-hub-basis">Centrality ranks symbols in this workspace by direct production callers (relative to its most-used symbol; Critical needs at least 25 callers, High at least 10). Blast radius counts production code reached within 3 steps. Business criticality is set separately, under Surface Criticality above.</div></div>
+                                <div class="pill-group" id="risk-tier-filters">
+                                    <button class="filter-pill active" onclick="filterRiskHubs('ALL', this)">All tiers</button> <button class="filter-pill" onclick="filterRiskHubs('CRITICAL', this)">Critical (90+)</button>
+                                    <button class="filter-pill" onclick="filterRiskHubs('HIGH', this)">High (75–89)</button> <button class="filter-pill" onclick="filterRiskHubs('MEDIUM', this)">Medium (55–74)</button>
                                 </div></div> <div style="overflow-x:auto;">
                                 <table class="audit-table"> <thead>
-                                        <tr> <th>Risk Score &amp; Tier</th>
+                                        <tr> <th>Centrality &amp; Tier</th>
                                             <th>Symbol / Architectural Hub</th> <th>Package &amp; Source File</th>
-                                            <th>Blast Radius (Callers / Transitive)</th> <th>Governing ADRs &amp; Policies</th>
+                                            <th>Direct Callers / Blast Radius</th> <th>Governing ADRs &amp; Policies</th>
                                             <th>Actions</th> </tr>
                                     </thead> <tbody id="talon-risk-hubs-tbody">
                                         <tr><td colspan="6" style="color:var(--muted); padding:16px;">Loading risk hubs…</td></tr> </tbody>
@@ -1133,25 +1176,25 @@
                         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;"> <div>
                                 <div class="sub-title">Deterministic Build-Context Receipt &amp; Cross-Platform Matrix</div> <div class="sub-subtitle">Binds Target Platform (`GOOS/GOARCH`), `CGO_ENABLED`, Build Tags, Commit SHA, and Graph Fingerprint.</div></div>
                             <div style="display:flex; gap:8px; flex-wrap:wrap;"> <span class="badge-pill success" id="talon-drift-badge">0 ENV DRIFT</span>
-                                <button class="btn-secondary" onclick="runTalonCheckFromUI('simulate_drift')">🔀 Simulate Drift</button> <button class="btn-secondary" onclick="runTalonCheckFromUI('matrix_check')">🌐 Verify Matrix</button>
+                                <button class="btn-secondary" onclick="runTalonCheckFromUI('simulate_drift')" title="A made-up example, not your code.">Example drift</button> <button class="btn-secondary" onclick="runTalonCheckFromUI('matrix_check')">🌐 Verify Matrix</button>
                                 <button class="btn-primary" onclick="copyReproduceCommand()">📋 Copy Reproduce Command</button> </div></div>
                         <div style="display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px; margin-bottom:12px;"> <div class="hook-tile">
                                 <div class="hook-tile-top"> <span class="hook-tile-title">Target Platform &amp; CGO</span>
-                                    <span class="badge-pill neutral mono" id="receipt-lang-badge">go</span> </div>
-                                <div class="mono" style="font-size:12.5px; font-weight:700;" id="receipt-platform-val">linux/amd64 · CGO=false</div> <div style="font-size:11px; color:var(--muted);" id="receipt-compiler-val">go/build constraint filter active</div></div>
+                                    <span class="badge-pill neutral mono" id="receipt-lang-badge">—</span> </div>
+                                <div class="mono" style="font-size:12.5px; font-weight:700;" id="receipt-platform-val">—</div> <div style="font-size:11px; color:var(--muted);" id="receipt-compiler-val">—</div></div>
                             <div class="hook-tile"> <div class="hook-tile-top">
-                                    <span class="hook-tile-title">Build Tags &amp; File Scope</span> <span class="badge-pill neutral mono" id="receipt-skipped-badge">3 excluded</span>
-                                </div> <div class="mono" style="font-size:12.5px; font-weight:700;" id="receipt-tags-val">tags: [default / purego]</div>
-                                <div style="font-size:11px; color:var(--muted);" id="receipt-files-val">148 active files · 3 conditional skipped</div></div> <div class="hook-tile">
+                                    <span class="hook-tile-title">Build Tags &amp; File Scope</span> <span class="badge-pill neutral mono" id="receipt-skipped-badge">—</span>
+                                </div> <div class="mono" style="font-size:12.5px; font-weight:700;" id="receipt-tags-val">—</div>
+                                <div style="font-size:11px; color:var(--muted);" id="receipt-files-val">—</div></div> <div class="hook-tile">
                                 <div class="hook-tile-top"> <span class="hook-tile-title">Exact Git Commit &amp; Tree</span>
-                                    <span class="badge-pill success mono" id="receipt-tree-badge">CLEAN TREE</span> </div>
-                                <div class="mono" style="font-size:12.5px; font-weight:700;" id="receipt-commit-val">HEAD @ 9f8bc3fa41e2</div> <div style="font-size:11px; color:var(--muted);" id="receipt-manifest-val">go.mod/sum lock: e7a1c904b2d81f30</div></div>
+                                    <span class="badge-pill success mono" id="receipt-tree-badge">—</span> </div>
+                                <div class="mono" style="font-size:12.5px; font-weight:700;" id="receipt-commit-val">—</div> <div style="font-size:11px; color:var(--muted);" id="receipt-manifest-val">—</div></div>
                             <div class="hook-tile"> <div class="hook-tile-top">
                                     <span class="hook-tile-title">Graph &amp; Receipt Digest</span> <span class="merkle-chip" id="receipt-hash-chip">SHA-256</span>
-                                </div> <div class="mono" style="font-size:12px; font-weight:700;" id="receipt-fp-val">fp: e4b89c1d3a7f0e29…</div>
-                                <div style="font-size:11px; color:var(--muted);" id="receipt-sha-val">receipt: 6d92a4f01b8e3c71…</div></div> </div>
+                                </div> <div class="mono" style="font-size:12px; font-weight:700;" id="receipt-fp-val">—</div>
+                                <div style="font-size:11px; color:var(--muted);" id="receipt-sha-val">—</div></div> </div>
                         <div id="talon-drift-alert-box" style="display:none; margin-bottom:12px; padding:10px 14px; border-radius:6px; border:1px solid var(--amber-border); background:var(--amber-bg); font-size:12px;"></div> <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 12px; border-radius:6px; background:var(--bg-primary); border:1px solid var(--border-subtle); margin-bottom:12px;">
-                            <code class="mono" style="font-size:11.5px;" id="receipt-reproduce-cmd">GOOS=linux GOARCH=amd64 CGO_ENABLED=0 garuda check --target linux/amd64 --cgo=false --commit 9f8bc3fa41e2 --workspace default</code> <button class="btn-secondary" onclick="copyReproduceCommand()">Copy</button>
+                            <code class="mono" style="font-size:11.5px;" id="receipt-reproduce-cmd">—</code> <button class="btn-secondary" onclick="copyReproduceCommand()">Copy</button>
                         </div> <div style="overflow-x:auto;">
                             <table class="audit-table"> <thead>
                                     <tr> <th>Target Platform</th>
@@ -1166,9 +1209,9 @@
                  
             <section id="view-review" class="surface" style="display:none;">
                 <div class="issue-kicker"> <span class="issue-kicker-dot"></span>
-                    <span>06 · CHANGE REVIEW WORKBENCH · ARCHITECTURAL IMPACT &amp; GOVERNANCE</span> </div>
+                    <span>06 · CHANGE REVIEW</span> </div>
                 <div class="hero"> <div>
-                        <h1 class="hero-title">Change Review Workbench</h1> <div class="hero-subtitle">Inspect a change check or target symbol across three planes: Change Context, Blast-Radius Neighborhood, and Epistemic &amp; Policy Evidence.</div></div>
+                        <h1 class="hero-title">Change Review</h1> <div class="hero-subtitle">Pick a change or a piece of code to see what depends on it, which rules apply and what was actually checked.</div></div>
                     <div class="pill-group"> <button class="btn-secondary" onclick="showView('audit')">⚖️ Compare Formula Weights</button>
                         <button class="btn-primary" onclick="runLiveReviewCheck()">▶ Run Live Check on Target</button> </div></div>
                 <div class="workbench-grid">
@@ -1193,12 +1236,12 @@
                         <div class="wb-pane-body" id="review-impact-stage"></div></div>
                     <div class="card" style="overflow:hidden;">
                         <div class="wb-pane-header"> <div>
-                                <div class="wb-pane-kicker">03 · DECISION &amp; EVIDENCE</div> <div class="wb-pane-title">3-Plane Verification</div></div>
+                                <div class="wb-pane-kicker">03 · DECISION &amp; EVIDENCE</div> <div class="wb-pane-title">What was checked</div></div>
                         </div> <div class="wb-pane-body">
                             <div class="state-triad"> <div class="triad-box">
-                                    <div class="triad-label">1. Epistemic</div> <span class="badge-pill state-supported" id="rev-triad-epistemic">SUPPORTED</span>
+                                    <div class="triad-label">1. Evidence</div> <span class="badge-pill state-supported" id="rev-triad-epistemic">SUPPORTED</span>
                                 </div> <div class="triad-box">
-                                    <div class="triad-label">2. Policy</div> <span class="policy-badge ALLOW" id="rev-triad-policy">ALLOW</span>
+                                    <div class="triad-label">2. Policy</div> <span class="policy-badge ALLOW" id="rev-triad-policy">—</span>
                                 </div> <div class="triad-box">
                                     <div class="triad-label">3. Ledger</div> <span class="merkle-chip" id="rev-triad-ledger">ANCHORED</span>
                                 </div></div> <div class="record-box" id="review-decision-record">
@@ -1214,16 +1257,42 @@
                                         <div class="dr-val"><code id="rev-dr-cli">./bin/garuda check --project {{ .WorkspaceName }} --policy policies</code></div></div> </div>
                                 <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;" id="rev-dr-actions"></div></div> </div></div>
                 </div>
+                <div class="card" style="overflow:hidden; margin-top:16px;" id="rev-pr-brief-card">
+                    <div class="wb-pane-header">
+                        <div>
+                            <div class="wb-pane-kicker">05 · SERVICE &amp; ENTRYPOINT IMPACT (PR CHANGE BRIEF)</div>
+                            <div class="wb-pane-title">Impacted Services, Reverse Call Paths &amp; Owners</div>
+                        </div>
+                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                            <span class="kbd-chip" id="rev-pr-brief-owners">Owners: —</span>
+                            <button class="btn-secondary" id="rev-pr-brief-copy-btn" data-paid-product="teams" onclick="requirePaidFeature('teams', 'PR Change Brief & Service Impact', copyReviewPRBriefMarkdown)">📋 Copy Markdown Brief<span class="paid-lock-pill" data-lock-pill="teams">Teams</span></button>
+                        </div>
+                    </div>
+                    <div class="wb-pane-body" id="rev-pr-brief-body"><div class="row-meta">Select a symbol or hub above to trace impacted services, entrypoints, and owners.</div></div>
+                </div>
+                <div class="two-column" style="margin-top:16px;">
+                    <div class="card" style="overflow:hidden;">
+                        <div class="wb-pane-header"> <div>
+                                <div class="wb-pane-kicker">04 · LATEST DIFF CHECK</div> <div class="wb-pane-title">Coverage and what the change can affect</div></div>
+                            <span class="kbd-chip" id="rev-latest-when">—</span> </div>
+                        <div class="wb-pane-body" id="rev-latest-check"><div class="row-meta">Loading the latest check…</div></div></div>
+                    <div class="card teams-card">
+                        <div class="teams-card-kicker">Garuda Teams</div>
+                        <div class="teams-card-title">Tell the right team on every pull request</div>
+                        <p class="teams-card-text">Garuda Teams posts this check as a brief on every pull request, works out who owns the code a change can affect from your CODEOWNERS file, and tags those teams. Your code stays in your CI.</p>
+                        <p class="teams-card-text teams-card-note">Not part of the free engine. Everything else on this page is.</p>
+                        <a class="btn-secondary" href="https://getgaruda.in/#teams" target="_blank" rel="noopener">About Garuda Teams</a></div>
+                </div>
             </section>
                  
             <section id="view-trust" class="surface search-view" style="display:none;">
                 <div class="issue-kicker"> <span class="issue-kicker-dot"></span>
-                    <span>07 · EVIDENCE &amp; CRYPTOGRAPHIC LEDGER · APPEND-ONLY</span> </div>
+                    <span>07 · EVIDENCE &amp; LEDGER</span> </div>
                 <div class="card" style="padding:16px 20px; margin-bottom:16px;">
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:12px;"> <div>
-                            <h1 class="hero-title" style="font-size:20px;">Audit Log &amp; Epistemic Evidence</h1> <div class="hero-subtitle">Every claim and policy evaluation traces back to its file, line, resolution method, and RFC 6962 Merkle anchor.</div></div>
+                            <h1 class="hero-title" style="font-size:20px;">Evidence &amp; ledger</h1> <div class="hero-subtitle">Every claim and policy evaluation traces back to its file, line, resolution method, and RFC 6962 Merkle anchor.</div></div>
                         <div class="trust-badge"> <span class="trust-badge-dot"></span>
-                            <span>Ledger <span id="trust-status">Verified</span> · Block <span id="trust-height">#1</span></span> </div></div>
+                            <span>Ledger <span id="trust-status">—</span> · Block <span id="trust-height">—</span></span> </div></div>
                     <div class="trust-strip" style="margin-bottom:0;"> <div class="trust-tile">
                             <div class="trust-tile-title">Current Epoch Merkle Root</div> <div class="merkle" id="trust-merkle">Genesis verified</div></div>
                         <div class="trust-tile"> <div class="trust-tile-title">Parent Epoch Root</div>
@@ -1232,7 +1301,7 @@
                     </div></div>
                 <div class="card" style="margin-bottom:16px;">
                     <div class="sub-header"> <div>
-                            <div class="sub-title">Anchored Ledger Entries</div> <div class="sub-subtitle">Click any entry to inspect its Decision &amp; Evidence Record below.</div></div>
+                            <div class="sub-title">Ledger &amp; Activity Entries</div> <div class="sub-subtitle">Merkle-anchored decisions show their block height; indexing and document ingests are recorded events. Click any row to inspect.</div></div>
                         <div class="pill-group"> <button class="filter-pill active" onclick="filterAuditEntries('ALL', this)">Result: All</button>
                             <button class="filter-pill" onclick="filterAuditEntries('ALLOW', this)">Allow / Supported</button> <button class="filter-pill" onclick="filterAuditEntries('WARN', this)">Warn / Unverified</button>
                             <button class="filter-pill" onclick="filterAuditEntries('BLOCK', this)">Block / Contradicted</button> </div></div>
@@ -1260,19 +1329,28 @@
                             <div class="sub-header"> <div class="sub-title">Raw Evidence Stream</div></div>
                             <div class="list" id="evidence-list"> <div class="list-row"><div class="row-main"><div class="row-title">Loading evidence ledger...</div></div></div></div>
                         </div></div> </details>
+                <details class="disclosure-box" id="trust-history-disclosure" data-paid-product="teams" style="margin-top:12px;" ontoggle="if(this.open) handlePaidHistoryToggle(this)">
+                    <summary class="disclosure-summary">
+                        <span>Git Change History, Commit Decisions &amp; Rule Violation Trends (P11) <span class="paid-lock-pill" data-lock-pill="teams">Teams</span></span>
+                        <span class="disclosure-chevron">▶</span>
+                    </summary>
+                    <div class="disclosure-body" id="trust-history-body">
+                        <div class="row-meta">Expand to load recent git history window, extracted commit decisions, and rule violation trends (author details omitted by default).</div>
+                    </div>
+                </details>
             </section>
                  
             <section id="view-agents" class="surface" style="display:none;">
                 <div class="issue-kicker"> <span class="issue-kicker-dot"></span>
-                    <span>08 · AGENTS, SESSIONS &amp; COLLABORATION</span> </div>
+                    <span>08 · AGENTS &amp; SESSIONS</span> </div>
                 <div class="hero"> <div>
                         <h1 class="hero-title">Agent Activity &amp; Session Timeline</h1> <div class="hero-subtitle">MCP client sessions, tool invocations, checkpoints, and multi-agent handoffs in workspace {{ .WorkspaceName }}.</div></div>
-                    <div style="display:flex; gap:8px;"> <button class="btn-secondary" onclick="triggerAgentSwarmBurst()">⚡ Simulate Agent Swarm Burst</button> <button class="btn-primary" onclick="showView('talon')">Open Talon Harness →</button> </div> </div>
+                    <div style="display:flex; gap:8px;"> <button class="btn-primary" onclick="showView('talon')">Open Talon Harness →</button> </div> </div>
 <div class="agent-neural-stage" id="agent-neural-stage" style="display:none;">
     <div class="neural-overlay-bar">
         <div style="display:flex; align-items:center; gap:8px;">
-            <span class="badge-pill success" style="background:rgba(16,185,129,0.18); color:#34D399; border-color:rgba(52,211,153,0.35);">● LIVE AGENT ↔ DOCS ↔ CODE NEURAL MESH</span>
-            <span style="font-size:11.5px; color:#94A3B8;">Real-time MCP tool telemetry connecting AI coding agents, ADRs/Policies &amp; AST hubs</span>
+            <span class="badge-pill success" style="background:rgba(16,185,129,0.18); color:#34D399; border-color:rgba(52,211,153,0.35);">How agents, rules and code connect</span>
+            <span style="font-size:11.5px; color:#94A3B8;">An animated illustration, not live telemetry. Your real sessions are listed below.</span>
         </div>
         <div style="display:flex; gap:10px; font-size:11px; color:#CBD5E1; background:rgba(15,23,42,0.75); padding:4px 10px; border-radius:999px; border:1px solid rgba(255,255,255,0.1);">
             <span><span style="color:#818CF8;">●</span> AI Agents</span>
@@ -1282,8 +1360,8 @@
     </div>
     <svg id="agents-neural-svg"></svg>
     <div class="neural-ticker">
-        <span id="agents-neural-ticker-text">🦅 [MCP STREAM] Claude Code → garuda.talon_pre_edit(AppendLeafAndSealTx) → Verified ADR-0002 &amp; Policy Set (ALLOW · 14ms)</span>
-        <span class="mono" style="color:#34D399;" id="agents-neural-ops-rate">42 ops/min · 0 violations</span>
+        <span id="agents-neural-ticker-text">Example: an assistant asks Garuda what an edit affects before making it</span>
+        <span class="mono" style="color:#34D399;" id="agents-neural-ops-rate">—</span>
     </div>
 </div>
                 <div class="two-column">
@@ -1297,43 +1375,695 @@
                                 <div class="sub-title">24-Hour Session Timeline</div> <div class="sub-subtitle">Chronological MCP tool call activity and session durations.</div></div>
                         </div> <div class="list" id="agents-recent-list">
                             <div class="list-row"><div class="row-main"><div class="row-title">Loading recent sessions...</div></div></div></div> </div></div>
+                <div class="card teams-card" style="margin-top:16px;">
+                    <div class="teams-card-kicker">Garuda Harness · in development</div>
+                    <div class="teams-card-title">Run AI coding agents under these rules</div>
+                    <p class="teams-card-text">For teams that want agents to do work under the same checks and approvals as a person. Tell us if you want to try it early.</p>
+                    <a class="btn-secondary" href="https://getgaruda.in/#talk" target="_blank" rel="noopener">Talk to us</a></div>
             </section>
                  
             <section id="view-audit" class="surface" style="display:none;">
                 <div class="issue-kicker"> <span class="issue-kicker-dot"></span>
-                    <span>09 · HUMAN-IN-THE-LOOP FORMULA WEIGHTS (0.0–1.0) &amp; DATA / LOGIC AUDIT LEDGER</span> </div>
+                    <span>09 · DATA &amp; LOGIC AUDIT</span> </div>
                 <div class="card" style="padding:16px 20px; margin-bottom:16px;">
                     <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:14px;"> <div>
-                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"> <h1 class="hero-title" style="font-size:20px;">Weighted Logic Disambiguation &amp; Data/Logic Audit Ledger</h1>
-                                <span class="badge-pill info" id="audit-active-team-pill">OPS TEAM (0.70)</span> <span class="badge-pill success" id="fin-audit-status-pill">0 Discrepancies</span>
-                            </div> <div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px;">
-                                Active Team Weight: <strong class="mono" id="audit-primary-weight-val">0.70</strong> · <span id="audit-least-harm-foot">Least harm: ops.CalculateLossRatio (LOW)</span> · Discrepancies Flagged: <strong class="mono" id="fin-audit-count-val">0 Flagged</strong> </div></div>
-                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;"> <div class="pill-group" id="team-context-selector">
-                                <button class="filter-pill active" data-team="ops" onclick="switchActiveTeamContext('ops', this)">Ops (0.70)</button> <button class="filter-pill" data-team="marketing" onclick="switchActiveTeamContext('marketing', this)">Marketing (0.70)</button>
-                                <button class="filter-pill" data-team="management" onclick="switchActiveTeamContext('management', this)">Management (0.70)</button> </div></div>
+                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"> <h1 class="hero-title" style="font-size:20px;">Data &amp; Logic Audit</h1>
+                                <span class="badge-pill info" id="audit-active-team-pill">Viewing as Ops</span> <span class="badge-pill neutral" id="fin-audit-status-pill">No checks yet</span>
+                            </div> <div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px; max-width:760px;">
+                                Find places where teams calculate the same thing differently, and see how much code depends on each version before anyone changes it. <span id="audit-least-harm-foot"></span> <span class="mono" id="fin-audit-count-val" style="display:none;"></span></div></div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;"> <div class="pill-group" id="team-context-selector" aria-label="Your team">
+                                <button class="filter-pill active" data-team="ops" onclick="switchActiveTeamContext('ops', this)">Ops</button> <button class="filter-pill" data-team="marketing" onclick="switchActiveTeamContext('marketing', this)">Marketing</button>
+                                <button class="filter-pill" data-team="management" onclick="switchActiveTeamContext('management', this)">Management</button> </div></div>
                     </div> <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-                        <div class="surface-tabs" role="tablist"> <button class="surface-tab-btn active" onclick="switchSurfaceSubTab('view-audit', 'audit-pane-logic', this)">Pillar 1 · Multi-Team Formula Weights (0.0–1.0)</button>
-                            <button class="surface-tab-btn" onclick="switchSurfaceSubTab('view-audit', 'audit-pane-data', this)">Pillar 2 · Cross-Team Data &amp; Logic Discrepancies</button> </div>
-                        <button class="btn-secondary" onclick="simulateCustomFinancialAudit()">+ Simulate Custom Unit-Scale Check</button> </div></div>
+                        <div class="surface-tabs" role="tablist"> <button class="surface-tab-btn active" onclick="switchSurfaceSubTab('view-audit', 'audit-pane-logic', this)">Competing formulas</button>
+                            <button class="surface-tab-btn" onclick="switchSurfaceSubTab('view-audit', 'audit-pane-data', this)">Number checks</button> </div>
+                        <button class="btn-secondary" onclick="openNumberCheckForm()">Compare two numbers</button> </div></div>
                 <div class="card" style="padding:16px 20px;">
                     <div id="audit-pane-logic" class="surface-tab-pane active"> <div style="margin-bottom:12px;">
-                            <div class="sub-title">Competing Undocumented Formulas: “Loss Ratio Calculation” (Ops vs Marketing vs Management)</div> <div class="sub-subtitle" id="logic-group-advisory">When the same concept has different formulas across teams, Garuda calculates weights (0.0 to 1.0) based on your team role and blocks silent overwrites on severe blast-radius surfaces.</div></div>
+                            <div class="sub-title">Competing formulas</div> <div class="sub-subtitle" id="logic-group-advisory">When the same calculation exists in more than one place, Garuda lists each version, the team it belongs to and how much code depends on it, so a person picks which one to keep.</div></div>
                         <div id="logic-variants-container" style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:16px;"></div></div> <div id="audit-pane-data" class="surface-tab-pane">
-                        <div style="margin-bottom:12px;"> <div class="sub-title">Cross-Team Data &amp; Unit-Scale Discrepancy Detector (e.g., 48 Crore vs 4.8 Crore Claims Paid)</div>
-                            <div class="sub-subtitle">Traces AST &amp; SQL unit-scaling lineage across team pipelines to pinpoint why metrics diverge before external review.</div></div> <div id="financial-audits-container"></div></div>
+                        <div style="margin-bottom:12px;"> <div class="sub-title">Number checks</div>
+                            <div class="sub-subtitle">Compare two teams' figures for the same metric to see how far apart they are. To trace which code produced each number, run <code>garuda audit data-logic</code>.</div></div>
+                        <form id="number-check-form" class="number-check-form" style="display:none;" onsubmit="submitNumberCheck(event)">
+                            <label>Metric <input class="form-input" name="metric" required placeholder="e.g. Total claims paid, FY26"></label>
+                            <label>First team <input class="form-input" name="team_a" required placeholder="e.g. Operations"></label>
+                            <label>Their figure (Crore) <input class="form-input" name="value_a" type="number" step="any" min="0" required></label>
+                            <label>Second team <input class="form-input" name="team_b" required placeholder="e.g. Finance"></label>
+                            <label>Their figure (Crore) <input class="form-input" name="value_b" type="number" step="any" min="0" required></label>
+                            <div class="number-check-actions"><button type="submit" class="btn-primary">Compare</button> <button type="button" class="btn-secondary" onclick="closeNumberCheckForm()">Cancel</button> <span class="number-check-note">Not saved. Use <code>garuda audit data-logic</code> to keep a record.</span></div>
+                        </form>
+                        <div id="financial-audits-container"></div></div>
                 </div>
             </section>
                  
             <section id="view-decisions" class="surface" style="display:none;">
                 <div class="issue-kicker"> <span class="issue-kicker-dot"></span>
-                    <span>§ · ARCHITECTURAL DECISION RECORDS &amp; LINEAGE</span> </div>
+                    <span>§ · DECISIONS</span> </div>
                 <div class="card" style="padding:16px 20px; margin-bottom:16px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
-                    <div> <h1 class="hero-title" style="font-size:20px;">Decision History &amp; Supersession Chain</h1>
+                    <div> <h1 class="hero-title" style="font-size:20px;">Decisions</h1>
                         <div class="hero-subtitle" id="decisions-subtitle">MADR-compatible architectural decisions, policy overrides, and Merkle revision chains.</div></div> <div style="display:flex; gap:8px;">
                         <button class="btn-secondary" onclick="showView('docsgraph')">View Docs-to-Code Graph →</button> <button class="btn-primary" onclick="openIngestDocModal()">+ Ingest New ADR</button>
                     </div></div>
                 <div class="card">
                     <div class="list" id="decisions-list"> <div class="list-row"><div class="row-main"><div class="row-title">Loading decisions...</div></div></div></div>
+                </div>
+            </section>
+
+            <section id="view-teams" class="surface plan-surface" style="display:none;">
+                <div class="plan-hero">
+                    <div class="plan-hero-text">
+                        <p class="plan-eyebrow">For engineering organisations</p>
+                        <h1 class="plan-title">Garuda Teams</h1>
+                        <p class="plan-lede">Every pull request arrives with a reverse-AST change brief: impacted services, owners, rule history, and executive audit reports—without source code leaving your CI.</p>
+                    </div>
+                    <div class="plan-access" id="teams-access"></div>
+                </div>
+
+                <!-- LOCKED SHOWCASE: Interactive 4-Step Animated PR Brief Diagram + Capabilities -->
+                <div id="teams-locked-showcase">
+                    <div class="stage-frame" id="teams-stage">
+                        <div class="stage-topbar">
+                            <div class="stage-dots">
+                                <span class="stage-dot"></span><span class="stage-dot"></span><span class="stage-dot"></span>
+                                <span class="stage-title">PR #118 · payment/handler.go · Garuda Teams</span>
+                            </div>
+                            <div class="stage-controls">
+                                <span class="stage-pill" id="teams-stage-pill"><span class="stage-pill-dot"></span>ALLOW · 0 violations</span>
+                                <button type="button" class="stage-btn" id="teams-stage-toggle" onclick="toggleStageAutoplay('teams')">Pause</button>
+                            </div>
+                        </div>
+                        <div class="stage-canvas">
+                            <svg viewBox="0 0 820 220" role="img" aria-label="Four-step Garuda Teams PR Change Brief and cross-team routing diagram">
+                                <path id="ts-edge-1" class="stage-edge active" d="M 195 110 C 235 110, 240 65, 280 65" />
+                                <path id="ts-edge-2" class="stage-edge active" d="M 195 110 C 235 110, 240 155, 280 155" />
+                                <path id="ts-edge-3" class="stage-edge" d="M 480 65 C 520 65, 525 110, 565 110" />
+                                <path id="ts-edge-4" class="stage-edge" d="M 480 155 C 520 155, 525 110, 565 110" />
+                                <g id="ts-node-diff" class="stage-node active" transform="translate(20, 74)">
+                                    <rect width="175" height="72" />
+                                    <text x="14" y="22" class="stage-node-kicker">1 · PR DIFF</text>
+                                    <text x="14" y="42" class="stage-node-title">ChargeHandler</text>
+                                    <text x="14" y="59" class="stage-node-sub">payment/handler.go:42</text>
+                                </g>
+                                <g id="ts-node-svc" class="stage-node" transform="translate(280, 28)">
+                                    <rect width="200" height="74" />
+                                    <text x="14" y="22" class="stage-node-kicker">2 · REVERSE-AST SERVICE</text>
+                                    <text x="14" y="42" class="stage-node-title">payments-api (tier-0)</text>
+                                    <text x="14" y="59" class="stage-node-sub">POST /v1/charges → ledger.Post</text>
+                                </g>
+                                <g id="ts-node-own" class="stage-node" transform="translate(280, 118)">
+                                    <rect width="200" height="74" />
+                                    <text x="14" y="22" class="stage-node-kicker">3 · OWNERS &amp; ALERTS</text>
+                                    <text x="14" y="42" class="stage-node-title">@payments · @ledger</text>
+                                    <text x="14" y="59" class="stage-node-sub">Slack · MS Teams · Outlook</text>
+                                </g>
+                                <g id="ts-node-proof" class="stage-node" transform="translate(565, 74)">
+                                    <rect width="235" height="72" />
+                                    <text x="14" y="22" class="stage-node-kicker">4 · PR BRIEF &amp; MERKLE</text>
+                                    <text x="14" y="42" class="stage-node-title">GitHub Check + Receipt</text>
+                                    <text x="14" y="59" class="stage-node-sub">RFC 6962 sealed · 0 source sent</text>
+                                </g>
+                            </svg>
+                        </div>
+                        <div class="stage-steps">
+                            <button type="button" class="stage-step active" data-stage-step="0" onclick="setStageStep('teams', 0)">
+                                <div class="stage-step-num">1. Diff &amp; Scope</div>
+                                <div class="stage-step-desc">Maps modified symbols and callers in CI.</div>
+                            </button>
+                            <button type="button" class="stage-step" data-stage-step="1" onclick="setStageStep('teams', 1)">
+                                <div class="stage-step-num">2. Reverse-AST</div>
+                                <div class="stage-step-desc">Traces up to HTTP/gRPC entrypoints via services.yaml.</div>
+                            </button>
+                            <button type="button" class="stage-step" data-stage-step="2" onclick="setStageStep('teams', 2)">
+                                <div class="stage-step-num">3. Cross-Team</div>
+                                <div class="stage-step-desc">Notifies affected owners via PR, Slack, Teams &amp; Outlook.</div>
+                            </button>
+                            <button type="button" class="stage-step" data-stage-step="3" onclick="setStageStep('teams', 3)">
+                                <div class="stage-step-num">4. Proof &amp; Audit</div>
+                                <div class="stage-step-desc">Seals RFC 6962 receipt &amp; updates dashboard history.</div>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="plan-features">
+                        <div class="plan-feature"><h3>PR Change Briefs &amp; Comment Feed</h3><p>Every GitHub PR check and comment mirrored in one leadership feed with reverse-AST service impact and call paths.</p></div>
+                        <div class="plan-feature"><h3>Cross-Team Manager Alerts</h3><p>Route breaking changes and cross-team blast radius automatically to Slack, Microsoft Teams, and Outlook.</p></div>
+                        <div class="plan-feature"><h3>Git Change History &amp; Rule Trends (P11)</h3><p>Track which commit broke which rule, violation trends over time, and extracted architectural decisions.</p></div>
+                        <div class="plan-feature"><h3>AI &amp; Engineer Onboarding Briefs (P12)</h3><p>Generate first-connect architecture briefs so new engineers and coding agents start with the full picture.</p></div>
+                        <div class="plan-feature"><h3>Human-Approved Draft ADRs (P12)</h3><p>Draft MADR decision records and companion YAML policies for explicit team sign-off before enforcement.</p></div>
+                        <div class="plan-feature"><h3>Executive PDF Audit Reports</h3><p>Export shareable risk, rule health, and coverage reports across repositories for engineering leaders and auditors.</p></div>
+                    </div>
+                </div>
+
+                <!-- UNLOCKED CONTROL CENTER: Live Interactive Garuda Teams Studio -->
+                <div id="teams-unlocked-studio" style="display:none;">
+                    <div class="studio-bar">
+                        <div class="studio-tabs" role="tablist">
+                            <button type="button" class="studio-tab active" data-teams-tab="briefs" onclick="switchTeamsStudioTab('briefs')">PR Briefs &amp; Feed</button>
+                            <button type="button" class="studio-tab" data-teams-tab="history" onclick="switchTeamsStudioTab('history')">Change History (P11)</button>
+                            <button type="button" class="studio-tab" data-teams-tab="reports" onclick="switchTeamsStudioTab('reports')">Briefs, ADRs &amp; PDF (P12)</button>
+                            <button type="button" class="studio-tab" data-teams-tab="alerts" onclick="switchTeamsStudioTab('alerts')">Alerts &amp; Connect</button>
+                        </div>
+                        <div style="display:flex; gap:8px;">
+                            <button type="button" class="btn-secondary" onclick="refreshTeamsStudio()">↻ Refresh Live Data</button>
+                            <button type="button" class="btn-primary" onclick="downloadWorkspaceReport()">📄 Download PDF Report</button>
+                        </div>
+                    </div>
+
+                    <div id="teams-pane-briefs" class="studio-pane">
+                        <div class="studio-grid-3">
+                            <div class="studio-kpi"><div class="studio-kpi-label">Impacted Services</div><div class="studio-kpi-val" id="ts-kpi-services">—</div><div class="studio-kpi-sub">From services.yaml &amp; reverse AST</div></div>
+                            <div class="studio-kpi"><div class="studio-kpi-label">Reached Entrypoints</div><div class="studio-kpi-val" id="ts-kpi-entrypoints">—</div><div class="studio-kpi-sub">HTTP, gRPC, CLI &amp; worker roots</div></div>
+                            <div class="studio-kpi"><div class="studio-kpi-label">Impacted Owners</div><div class="studio-kpi-val" id="ts-kpi-owners">—</div><div class="studio-kpi-sub">CODEOWNERS + service owners</div></div>
+                        </div>
+                        <div class="studio-grid-2">
+                            <div class="card" style="padding:16px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                                    <div><div class="wb-pane-kicker">LIVE WORKSPACE PR BRIEF</div><h3 style="margin:2px 0 0; font-size:15px;">Service &amp; Entrypoint Trace</h3></div>
+                                    <button type="button" class="btn-secondary" onclick="copyTeamsPRBrief()">📋 Copy Markdown</button>
+                                </div>
+                                <div id="teams-live-brief-body"><div class="row-meta">Loading live PR Change Brief…</div></div>
+                            </div>
+                            <div class="card" style="padding:16px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                                    <div><div class="wb-pane-kicker">PR COMMENT &amp; CHECK FEED</div><h3 style="margin:2px 0 0; font-size:15px;">Recent Governance Verdicts</h3></div>
+                                    <button type="button" class="btn-secondary" onclick="showView('review')">Open Change Review →</button>
+                                </div>
+                                <div id="teams-pr-feed-body"><div class="row-meta">Loading recent governance verdicts &amp; PR reports…</div></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="teams-pane-history" class="studio-pane" style="display:none;">
+                        <div class="card" style="padding:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                                <div><div class="wb-pane-kicker">P11 · GIT CHANGE HISTORY &amp; RULE TRENDS</div><h3 style="margin:2px 0 0; font-size:15px;">Commit Timeline, Decisions &amp; Rule Health</h3></div>
+                                <button type="button" class="btn-secondary" onclick="loadTeamsHistoryPane()">↻ Rescan History</button>
+                            </div>
+                            <div id="teams-history-pane-body"><div class="row-meta">Loading git history and rule violation trends…</div></div>
+                        </div>
+                    </div>
+
+                    <div id="teams-pane-reports" class="studio-pane" style="display:none;">
+                        <div class="studio-grid-3">
+                            <div class="card" style="padding:16px;">
+                                <div class="wb-pane-kicker">P12 · FIRST-CONNECT BRIEF</div>
+                                <h3 style="margin:4px 0 6px; font-size:15px;">AI &amp; Engineer Onboarding Brief</h3>
+                                <p style="font-size:12.5px; color:var(--text-2); margin:0 0 12px;">Generates a compact architectural summary of key modules, critical hubs, and active rules for new teammates and coding agents.</p>
+                                <button type="button" class="btn-primary" onclick="openOnboardingBriefModal()">✦ Generate Agent Brief</button>
+                            </div>
+                            <div class="card" style="padding:16px;">
+                                <div class="wb-pane-kicker">P12 · HUMAN-APPROVED ADR</div>
+                                <h3 style="margin:4px 0 6px; font-size:15px;">Draft ADR + Companion Policy</h3>
+                                <p style="font-size:12.5px; color:var(--text-2); margin:0 0 12px;">Propose a MADR decision record and Garuda YAML policy in memory for human review before any rule is enforced.</p>
+                                <button type="button" class="btn-primary" onclick="openDraftADRModal()">✎ Draft New ADR</button>
+                            </div>
+                            <div class="card" style="padding:16px;">
+                                <div class="wb-pane-kicker">P12 · EXECUTIVE EXPORT</div>
+                                <h3 style="margin:4px 0 6px; font-size:15px;">Workspace Audit Report (PDF)</h3>
+                                <p style="font-size:12.5px; color:var(--text-2); margin:0 0 12px;">Download a leadership-ready PDF covering risk hotspots, rule compliance, evidence coverage, and Merkle proof roots.</p>
+                                <button type="button" class="btn-primary" onclick="downloadWorkspaceReport()">📄 Download PDF Report</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="teams-pane-alerts" class="studio-pane" style="display:none;">
+                        <div class="studio-grid-2">
+                            <div class="card" style="padding:16px;">
+                                <div class="wb-pane-kicker">MANAGER ALERT ROUTING</div>
+                                <h3 style="margin:4px 0 8px; font-size:15px;">Slack · Microsoft Teams · Outlook Alerts</h3>
+                                <p style="font-size:12px; color:var(--text-2); margin:0 0 12px;">Configure manager notification targets for cross-team blast radius and BLOCK verdicts. Saved locally and exported as ready-to-paste CI flags.</p>
+                                <div class="form-field"><label class="form-label" for="alert-slack-url">Slack Incoming Webhook URL</label><input id="alert-slack-url" class="form-input mono" placeholder="https://hooks.slack.com/services/..."></div>
+                                <div class="form-field"><label class="form-label" for="alert-msteams-url">Microsoft Teams Webhook URL</label><input id="alert-msteams-url" class="form-input mono" placeholder="https://outlook.office.com/webhook/..."></div>
+                                <div class="form-field"><label class="form-label" for="alert-outlook-email">Outlook / Manager Digest Email</label><input id="alert-outlook-email" class="form-input" placeholder="eng-leads@company.com"></div>
+                                <div style="display:flex; gap:8px; margin-top:10px;">
+                                    <button type="button" class="btn-primary" onclick="saveTeamsAlertConfig()">Save Alert Routing</button>
+                                    <button type="button" class="btn-secondary" onclick="copyTeamsAlertFlags()">📋 Copy CI Flags</button>
+                                </div>
+                            </div>
+                            <div class="card" style="padding:16px;">
+                                <div class="wb-pane-kicker">CONNECT BY URL · MCP OVER HTTP + OAUTH 2.1</div>
+                                <h3 style="margin:4px 0 8px; font-size:15px;">Hosted &amp; Self-Hosted Team Connections</h3>
+                                <p style="font-size:12px; color:var(--text-2); margin:0 0 12px;">Connect Claude, ChatGPT, Gemini, Cursor, or Codex to this workspace using OAuth 2.1 (PKCE S256) or single-workspace HMAC keys.</p>
+                                <pre class="mono" style="padding:10px 12px; border-radius:8px; background:var(--bg-primary); border:1px solid var(--border-subtle); font-size:11.5px; overflow:auto;"># Start HTTP MCP server with OAuth 2.1
+garuda-mcp --http :8091 --workspace <span id="teams-mcp-ws">default</span>
+
+# Mint a single-workspace key for CI / IDE agents
+garuda-mcp keys create --workspace <span id="teams-mcp-ws-2">default</span></pre>
+                                <div style="margin-top:10px; font-size:12px; color:var(--text-2);">Source code stays in your CI and local runners. Garuda Teams receives only verified metadata.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <p class="plan-footnote">Your source code stays in your own CI. Garuda Teams receives only the results. <button type="button" class="plan-link" onclick="showView('plans')">Compare plans</button></p>
+            </section>
+
+            <section id="view-harness" class="surface plan-surface" style="display:none;">
+                <div class="plan-hero">
+                    <div class="plan-hero-text">
+                        <p class="plan-eyebrow">For teams of AI agents</p>
+                        <h1 class="plan-title">Garuda Harness</h1>
+                        <p class="plan-lede">Orchestrate parallel coding, testing, and reviewing agents with explicit roles, budgets, and live visibility—every edit verified through Garuda Talon before it lands.</p>
+                    </div>
+                    <div class="plan-access" id="harness-access"></div>
+                </div>
+
+                <!-- LOCKED SHOWCASE: Interactive 4-Step Multi-Agent Orchestration Diagram -->
+                <div id="harness-locked-showcase">
+                    <div class="stage-frame" id="harness-stage">
+                        <div class="stage-topbar">
+                            <div class="stage-dots">
+                                <span class="stage-dot"></span><span class="stage-dot"></span><span class="stage-dot"></span>
+                                <span class="stage-title">Harness Run #48 · Multi-Agent Orchestration</span>
+                            </div>
+                            <div class="stage-controls">
+                                <span class="stage-pill" id="harness-stage-pill"><span class="stage-pill-dot"></span>4 Agents · Gate Active</span>
+                                <button type="button" class="stage-btn" id="harness-stage-toggle" onclick="toggleStageAutoplay('harness')">Pause</button>
+                            </div>
+                        </div>
+                        <div class="stage-canvas">
+                            <svg viewBox="0 0 820 230" role="img" aria-label="Four-step Garuda Harness multi-agent orchestration and Talon gate diagram">
+                                <path id="hs-edge-1" class="stage-edge active" d="M 180 115 C 220 115, 225 46, 265 46" />
+                                <path id="hs-edge-2" class="stage-edge active" d="M 180 115 C 220 115, 225 115, 265 115" />
+                                <path id="hs-edge-3" class="stage-edge active" d="M 180 115 C 220 115, 225 184, 265 184" />
+                                <path id="hs-edge-4" class="stage-edge" d="M 445 46 C 485 46, 490 115, 530 115" />
+                                <path id="hs-edge-5" class="stage-edge" d="M 445 115 L 530 115" />
+                                <path id="hs-edge-6" class="stage-edge" d="M 445 184 C 485 184, 490 115, 530 115" />
+                                <path id="hs-edge-7" class="stage-edge" d="M 670 115 L 705 115" />
+                                <g id="hs-node-plan" class="stage-node active" transform="translate(18, 79)">
+                                    <rect width="162" height="72" />
+                                    <text x="12" y="22" class="stage-node-kicker">1 · TASK &amp; BUDGET</text>
+                                    <text x="12" y="42" class="stage-node-title">Architect Agent</text>
+                                    <text x="12" y="59" class="stage-node-sub">Cap $4.00 · 3 roles</text>
+                                </g>
+                                <g id="hs-node-coder" class="stage-node" transform="translate(265, 14)">
+                                    <rect width="180" height="62" />
+                                    <text x="12" y="20" class="stage-node-kicker">AGENT · CODER</text>
+                                    <text x="12" y="38" class="stage-node-title">Edits internal/pay</text>
+                                    <text x="12" y="53" class="stage-node-sub">Scope locked</text>
+                                </g>
+                                <g id="hs-node-tester" class="stage-node" transform="translate(265, 84)">
+                                    <rect width="180" height="62" />
+                                    <text x="12" y="20" class="stage-node-kicker">AGENT · TESTER</text>
+                                    <text x="12" y="38" class="stage-node-title">Runs go test -race</text>
+                                    <text x="12" y="53" class="stage-node-sub">18/18 passing</text>
+                                </g>
+                                <g id="hs-node-rev" class="stage-node" transform="translate(265, 154)">
+                                    <rect width="180" height="62" />
+                                    <text x="12" y="20" class="stage-node-kicker">AGENT · REVIEWER</text>
+                                    <text x="12" y="38" class="stage-node-title">Checks ADRs &amp; diff</text>
+                                    <text x="12" y="53" class="stage-node-sub">0 regressions</text>
+                                </g>
+                                <g id="hs-node-gate" class="stage-node" transform="translate(530, 74)">
+                                    <rect width="140" height="82" />
+                                    <text x="12" y="22" class="stage-node-kicker">3 · TALON GATE</text>
+                                    <text x="12" y="44" class="stage-node-title">AST + Policy</text>
+                                    <text x="12" y="62" class="stage-node-sub">Fail-closed</text>
+                                </g>
+                                <g id="hs-node-pass" class="stage-node" transform="translate(705, 74)">
+                                    <rect width="98" height="82" />
+                                    <text x="10" y="22" class="stage-node-kicker">4 · SIGN-OFF</text>
+                                    <text x="10" y="44" class="stage-node-title">Passport</text>
+                                    <text x="10" y="62" class="stage-node-sub">Merkle</text>
+                                </g>
+                            </svg>
+                        </div>
+                        <div class="stage-steps">
+                            <button type="button" class="stage-step active" data-stage-step="0" onclick="setStageStep('harness', 0)">
+                                <div class="stage-step-num">1. Roles &amp; Caps</div>
+                                <div class="stage-step-desc">Assign models, file boundaries, and dollar caps.</div>
+                            </button>
+                            <button type="button" class="stage-step" data-stage-step="1" onclick="setStageStep('harness', 1)">
+                                <div class="stage-step-num">2. Parallel Work</div>
+                                <div class="stage-step-desc">Coder, Tester, and Reviewer coordinate live.</div>
+                            </button>
+                            <button type="button" class="stage-step" data-stage-step="2" onclick="setStageStep('harness', 2)">
+                                <div class="stage-step-num">3. Talon Gate</div>
+                                <div class="stage-step-desc">Every agent change passes AST + ADR checks.</div>
+                            </button>
+                            <button type="button" class="stage-step" data-stage-step="3" onclick="setStageStep('harness', 3)">
+                                <div class="stage-step-num">4. Human Sign-off</div>
+                                <div class="stage-step-desc">Change Passport sealed for explicit approval.</div>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="plan-features">
+                        <div class="plan-feature"><h3>Live Agent Coordination Window</h3><p>Watch agents plan, edit, test, and verify in real time with one-click Pause, Redirect, and Stop controls.</p></div>
+                        <div class="plan-feature"><h3>Roles &amp; Human Approvals</h3><p>Decide which agent may touch which directories, and where a human must approve before merge.</p></div>
+                        <div class="plan-feature"><h3>Hard Budgets &amp; Boundaries</h3><p>Cap spend, token burn, and blast radius per agent and per repository so runs never go off the rails.</p></div>
+                        <div class="plan-feature"><h3>Many Agents, One Gate</h3><p>Claude, Gemini, Codex, and local models all pass through the exact same Garuda Talon verification gate.</p></div>
+                        <div class="plan-feature"><h3>No-Code Role Setup</h3><p>Pick models, attach your own API keys, and generate ready-to-commit Harness workflows in clicks.</p></div>
+                        <div class="plan-feature"><h3>Change Passports &amp; Audit Trail</h3><p>Every tool call, edit, test run, and verdict recorded in a tamper-evident Merkle receipt chain.</p></div>
+                    </div>
+                </div>
+
+                <!-- UNLOCKED STUDIO: Live Multi-Agent Orchestration Studio -->
+                <div id="harness-unlocked-studio" style="display:none;">
+                    <div class="studio-bar">
+                        <div class="studio-tabs" role="tablist">
+                            <button type="button" class="studio-tab active" data-harness-tab="live" onclick="switchHarnessStudioTab('live')">Live Agent Window</button>
+                            <button type="button" class="studio-tab" data-harness-tab="passports" onclick="switchHarnessStudioTab('passports')">Change Passports</button>
+                            <button type="button" class="studio-tab" data-harness-tab="config" onclick="switchHarnessStudioTab('config')">Roles &amp; Budgets</button>
+                        </div>
+                        <div style="display:flex; gap:8px; align-items:center;">
+                            <button type="button" class="btn-secondary" id="harness-pause-btn" onclick="toggleHarnessPause()">⏸ Pause Agents</button>
+                            <button type="button" class="btn-secondary" id="harness-focus-btn" onclick="toggleHarnessFocusWindow()">⤢ Expand Live Window</button>
+                        </div>
+                    </div>
+
+                    <div id="harness-pane-live" class="studio-pane">
+                        <div class="studio-grid-3">
+                            <div class="studio-kpi"><div class="studio-kpi-label">Active Agent Sessions</div><div class="studio-kpi-val" id="hs-kpi-sessions">0</div><div class="studio-kpi-sub">Connected via MCP / Harness</div></div>
+                            <div class="studio-kpi"><div class="studio-kpi-label">Talon Gate Status</div><div class="studio-kpi-val" id="hs-kpi-gate">ACTIVE</div><div class="studio-kpi-sub">Fail-closed on CRITICAL &amp; ADR breaks</div></div>
+                            <div class="studio-kpi"><div class="studio-kpi-label">Budget Guard</div><div class="studio-kpi-val" id="hs-kpi-budget">$10.00 cap</div><div class="studio-kpi-sub">Per-run safety ceiling</div></div>
+                        </div>
+
+                        <div class="stage-frame" style="margin-top:0;">
+                            <div class="stage-topbar">
+                                <div class="stage-dots">
+                                    <span class="stage-dot"></span><span class="stage-dot"></span><span class="stage-dot"></span>
+                                    <span class="stage-title">Live Orchestration Topology · Workspace: <span id="hs-live-ws">default</span></span>
+                                </div>
+                                <div class="stage-controls">
+                                    <span class="stage-pill" id="hs-live-status-pill"><span class="stage-pill-dot"></span>LISTENING</span>
+                                    <button type="button" class="btn-secondary" style="height:26px; font-size:11px;" onclick="refreshHarnessStudio()">↻ Poll Sessions</button>
+                                </div>
+                            </div>
+                            <div class="stage-canvas">
+                                <svg viewBox="0 0 820 190" role="img" aria-label="Live agent coordination graph">
+                                    <path class="stage-edge active" id="hl-edge-1" d="M 165 95 C 210 95, 215 40, 260 40" />
+                                    <path class="stage-edge active" id="hl-edge-2" d="M 165 95 L 260 95" />
+                                    <path class="stage-edge active" id="hl-edge-3" d="M 165 95 C 210 95, 215 150, 260 150" />
+                                    <path class="stage-edge active" id="hl-edge-4" d="M 445 40 C 490 40, 495 95, 540 95" />
+                                    <path class="stage-edge active" id="hl-edge-5" d="M 445 95 L 540 95" />
+                                    <path class="stage-edge active" id="hl-edge-6" d="M 445 150 C 490 150, 495 95, 540 95" />
+                                    <g class="stage-node active" transform="translate(15, 62)">
+                                        <rect width="150" height="66" />
+                                        <text x="12" y="20" class="stage-node-kicker">ORCHESTRATOR</text>
+                                        <text x="12" y="39" class="stage-node-title">Task Router</text>
+                                        <text x="12" y="54" class="stage-node-sub" id="hl-node-router">Ready</text>
+                                    </g>
+                                    <g class="stage-node active" transform="translate(260, 12)">
+                                        <rect width="185" height="54" />
+                                        <text x="12" y="18" class="stage-node-kicker">CODER AGENT</text>
+                                        <text x="12" y="38" class="stage-node-title" id="hl-node-coder">Standby · Scope OK</text>
+                                    </g>
+                                    <g class="stage-node active" transform="translate(260, 68)">
+                                        <rect width="185" height="54" />
+                                        <text x="12" y="18" class="stage-node-kicker">TESTER AGENT</text>
+                                        <text x="12" y="38" class="stage-node-title" id="hl-node-tester">Standby · Race checks</text>
+                                    </g>
+                                    <g class="stage-node active" transform="translate(260, 124)">
+                                        <rect width="185" height="54" />
+                                        <text x="12" y="18" class="stage-node-kicker">REVIEWER AGENT</text>
+                                        <text x="12" y="38" class="stage-node-title" id="hl-node-reviewer">Standby · ADR guard</text>
+                                    </g>
+                                    <g class="stage-node active" transform="translate(540, 56)">
+                                        <rect width="262" height="78" />
+                                        <text x="14" y="22" class="stage-node-kicker">GARUDA TALON GATE &amp; PASSPORT</text>
+                                        <text x="14" y="43" class="stage-node-title">Merkle-Verified Execution</text>
+                                        <text x="14" y="62" class="stage-node-sub" id="hl-node-gate">Every edit checked before commit</text>
+                                    </g>
+                                </svg>
+                            </div>
+                        </div>
+
+                        <div class="card" style="padding:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                                <div><div class="wb-pane-kicker">REAL-TIME AGENT ACTIVITY STREAM</div><h3 style="margin:2px 0 0; font-size:15px;">Connected Sessions &amp; Tool Calls</h3></div>
+                                <button type="button" class="btn-secondary" onclick="showView('agents')">Full Agent History →</button>
+                            </div>
+                            <div class="live-stream-box" id="harness-live-stream">
+                                <div class="stream-line"><span class="stream-ts">--:--:--</span><span class="stream-agent">[harness]</span><span class="stream-msg">Connecting to workspace agent sessions…</span></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="harness-pane-passports" class="studio-pane" style="display:none;">
+                        <div class="card" style="padding:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                                <div><div class="wb-pane-kicker">RECEIPT-BOUND CHANGE PASSPORTS</div><h3 style="margin:2px 0 0; font-size:15px;">Human Sign-Off &amp; Verification Queue</h3></div>
+                                <button type="button" class="btn-secondary" onclick="showView('ledger')">Open Merkle Ledger →</button>
+                            </div>
+                            <div id="harness-passports-body"><div class="row-meta">Loading recent Merkle-sealed decisions…</div></div>
+                        </div>
+                    </div>
+
+                    <div id="harness-pane-config" class="studio-pane" style="display:none;">
+                        <div class="studio-grid-2">
+                            <div class="card" style="padding:16px;">
+                                <div class="wb-pane-kicker">NO-CODE HARNESS SETUP</div>
+                                <h3 style="margin:4px 0 10px; font-size:15px;">Roles, Models &amp; Spend Caps</h3>
+                                <div class="form-field"><label class="form-label" for="hc-provider">Primary Model Adapter</label>
+                                    <select id="hc-provider" class="form-select" onchange="updateHarnessYAMLPreview()">
+                                        <option value="claude">Claude (Anthropic)</option>
+                                        <option value="gemini">Gemini (Google AI)</option>
+                                        <option value="codex">Codex / OpenAI</option>
+                                    </select>
+                                </div>
+                                <div class="form-field"><label class="form-label" for="hc-budget">Max Budget per Run (USD)</label><input id="hc-budget" class="form-input mono" type="number" min="1" max="500" value="10" oninput="updateHarnessYAMLPreview()"></div>
+                                <div class="form-field"><label class="form-label" for="hc-approval">Merge &amp; Approval Policy</label>
+                                    <select id="hc-approval" class="form-select" onchange="updateHarnessYAMLPreview()">
+                                        <option value="human_required">Human approval required (recommended)</option>
+                                        <option value="human_on_cross_team">Human approval on cross-team or HIGH impact</option>
+                                    </select>
+                                </div>
+                                <button type="button" class="btn-primary" onclick="copyHarnessYAML()">📋 Copy .github/garuda-harness.yml</button>
+                            </div>
+                            <div class="card" style="padding:16px;">
+                                <div class="wb-pane-kicker">GENERATED CONFIGURATION</div>
+                                <h3 style="margin:4px 0 10px; font-size:15px;">.github/garuda-harness.yml</h3>
+                                <pre id="harness-yaml-preview" class="mono" style="margin:0; padding:12px; border-radius:8px; background:var(--bg-primary); border:1px solid var(--border-subtle); font-size:11.5px; overflow:auto; max-height:260px;"></pre>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <p class="plan-footnote">Your model API keys stay on your own machines. <button type="button" class="plan-link" onclick="showView('plans')">Compare plans</button></p>
+            </section>
+
+                        <section id="view-cloud" class="surface plan-surface" style="display:none;" data-paid-feature="cloud">
+                <div class="plan-hero plan-hero-compact" style="padding-bottom:20px;margin-bottom:18px;">
+                    <div class="plan-hero-text">
+                        <p class="plan-eyebrow">Garuda Cloud Intelligence · Paid Tier (Teams &amp; Harness)</p>
+                        <h1 class="plan-title">Cloud Intelligence</h1>
+                        <p class="plan-lede">Deterministic Code-to-Cloud interaction graph, plain-language system brief, Code-to-IAM permission checks, 3-way drift, and defensive attacker-impact analysis—100% locally verified with zero LLM guesswork.</p>
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end;">
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                            <input type="file" id="cloud-snapshot-file" accept=".json" style="display:none;" onchange="handleCloudSnapshotFile(event)">
+                            <button type="button" class="btn-primary" onclick="document.getElementById('cloud-snapshot-file').click()">Load Cloud Snapshot JSON</button>
+                            <button type="button" class="btn-secondary" onclick="downloadCloudBriefHTML()">Download Brief Report</button>
+                            <button type="button" class="btn-secondary" onclick="downloadGranularReport('cloud_impact')">Download JSON</button>
+                        </div>
+                        <span style="font-size:11.5px;color:var(--muted);">Generate via: <code>~/garuda-teams/bin/garuda-cloud scan --json &lt;repo&gt; &gt; cloud.json</code></span>
+                    </div>
+                </div>
+
+                <div class="cloud-kpi-grid" id="cloud-kpis">
+                    <div class="cloud-kpi"><div class="val" id="cloud-kpi-res">0</div><div class="lbl">Canonical Cloud Resources</div></div>
+                    <div class="cloud-kpi"><div class="val" id="cloud-kpi-rel">0</div><div class="lbl">Verified &amp; Inferred Edges</div></div>
+                    <div class="cloud-kpi"><div class="val" id="cloud-kpi-find">0</div><div class="lbl">Bugs &amp; IAM Findings</div></div>
+                    <div class="cloud-kpi"><div class="val" id="cloud-kpi-verdict">READY</div><div class="lbl">Deterministic Gate Status</div></div>
+                </div>
+
+                <!-- CLEAN APPLE/LINEAR CODE-TO-CLOUD INTERACTION GRAPH -->
+                <div class="cloud-workspace-split">
+                <div class="cloud-graph-frame" style="margin:0;">
+                    <div class="cloud-graph-topbar">
+                        <div class="cloud-graph-dots"><i></i><i></i><i></i><span id="cloud-graph-title" style="margin-left:6px;">Code-to-Cloud Topology · Awaiting Snapshot</span></div>
+                        <div style="display:flex;gap:8px;align-items:center;font-size:11.5px;">
+                            <span id="cloud-graph-status-pill" style="padding:2px 9px;border-radius:999px;background:#eaf5ee;color:#166534;border:1px solid #b8dec6;font-family:var(--font-mono,monospace);font-size:11px;">● DETERMINISTIC · 0 LLM TOKENS</span>
+                        </div>
+                    </div>
+                    <div class="cloud-graph-canvas" id="cloud-graph-svg-wrap">
+                        <svg viewBox="0 0 860 270" width="100%" role="img" aria-label="Code-to-Cloud interaction graph">
+                            <rect x="20" y="96" width="175" height="68" rx="10" fill="#ffffff" stroke="#d4d4cc" stroke-width="1.4"/>
+                            <text x="36" y="120" font-family="JetBrains Mono,monospace" font-size="10" fill="#767a72">1. SOURCE CODE</text>
+                            <text x="36" y="142" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#191b19">App &amp; SDK Calls</text>
+
+                            <rect x="235" y="96" width="175" height="68" rx="10" fill="#eaf5ee" stroke="#166534" stroke-width="1.4"/>
+                            <text x="251" y="120" font-family="JetBrains Mono,monospace" font-size="10" fill="#166534">2. COMPUTE</text>
+                            <text x="251" y="142" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#191b19">Lambda / Services</text>
+
+                            <rect x="450" y="96" width="175" height="68" rx="10" fill="#f1f5f9" stroke="#334155" stroke-width="1.4"/>
+                            <text x="466" y="120" font-family="JetBrains Mono,monospace" font-size="10" fill="#334155">3. ORCHESTRATION</text>
+                            <text x="466" y="142" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#191b19">Step Functions / SQS</text>
+
+                            <rect x="665" y="42" width="175" height="68" rx="10" fill="#fef7e6" stroke="#854d0e" stroke-width="1.4"/>
+                            <text x="681" y="66" font-family="JetBrains Mono,monospace" font-size="10" fill="#854d0e">4. DATA &amp; STORAGE</text>
+                            <text x="681" y="88" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#191b19">S3 · Glue · DynamoDB</text>
+
+                            <rect x="665" y="150" width="175" height="68" rx="10" fill="#ffffff" stroke="#191b19" stroke-width="1.4"/>
+                            <text x="681" y="174" font-family="JetBrains Mono,monospace" font-size="10" fill="#4a4d48">5. SECURITY GATE</text>
+                            <text x="681" y="196" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#191b19">IAM &amp; 3-Way Drift</text>
+
+                            <path d="M195 130 C215 130, 215 130, 235 130" fill="none" stroke="#4a4d48" stroke-width="1.5"/>
+                            <path d="M410 130 C430 130, 430 130, 450 130" fill="none" stroke="#166534" stroke-width="1.6"/>
+                            <path d="M625 120 C645 110, 645 85, 665 76" fill="none" stroke="#854d0e" stroke-width="1.5"/>
+                            <path d="M625 140 C645 150, 645 175, 665 184" fill="none" stroke="#191b19" stroke-width="1.5"/>
+                            <text x="430" y="250" text-anchor="middle" font-family="Inter,sans-serif" font-size="12" fill="#4a4d48">Click "Load Cloud Snapshot JSON" above to render your repository's live deterministic cloud graph.</text>
+                        </svg>
+                    </div>
+                    <div id="cloud-node-inspector" style="display:none;padding:10px 16px;border-top:1px solid var(--border,#e2e2da);background:#fafaf7;font-size:12px;color:var(--text);"></div>
+                    <div class="cloud-graph-footer">
+                        <div class="cloud-stage-cell"><strong>1. Source &amp; SDK</strong>Maps Go/Python/TS handlers &amp; AWS SDK calls</div>
+                        <div class="cloud-stage-cell"><strong>2. Compute &amp; IaC</strong>Links Terraform, SAM &amp; Serverless functions</div>
+                        <div class="cloud-stage-cell"><strong>3. Policy &amp; IAM</strong>Detects missing perms, wildcards &amp; broken handlers</div>
+                        <div class="cloud-stage-cell"><strong>4. Defensive Brief</strong>Plain-English fixes &amp; attacker-impact analysis</div>
+                    </div>
+                </div>
+
+                
+                    <aside class="cloud-human-summary-card">
+                        <div>
+                            <div class="wb-pane-kicker">PLAIN-LANGUAGE ARCHITECTURE BRIEF</div>
+                            <h3>How Everything Interacts</h3>
+                        </div>
+                        <p id="cloud-side-summary-text"><strong>No cloud services or infrastructure integrations found in this workspace yet.</strong> If you believe this repository contains cloud infrastructure (Terraform, CloudFormation/SAM, or Serverless), re-run the scan via <code>garuda-cloud scan --json &lt;repo&gt;</code> and load the snapshot JSON above.</p>
+                        <ul class="cloud-legend-list">
+                            <li><span class="cloud-dot" style="background:#166534;"></span><span><strong>Observed (Green solid):</strong> Verified directly from handler paths on disk or live AWS API configuration.</span></li>
+                            <li><span class="cloud-dot" style="background:#854d0e;"></span><span><strong>Inferred (Amber dashed):</strong> Derived deterministically from Terraform, SAM, Serverless v3, or AST SDK calls.</span></li>
+                            <li><span class="cloud-dot" style="background:#991b1b;"></span><span><strong>Critical / Block (Crimson):</strong> Missing IAM permission for an SDK call or broken Lambda handler path.</span></li>
+                        </ul>
+                    </aside>
+                </div>
+
+                <!-- COLLAPSIBLE PLAIN-LANGUAGE BRIEF REPORT -->
+                <details class="cloud-brief-acc" open>
+                    <summary><span>1. Plain-Language System Brief — How Everything Interacts</span><span style="font-size:11.5px;color:var(--muted);">Collapse / Expand</span></summary>
+                    <div class="cloud-brief-body" id="cloud-brief-interactions">No cloud services or infrastructure integrations found in this workspace. If you believe Garuda missed cloud definitions, re-run <code>garuda-cloud scan --json &lt;repo&gt;</code> and load the resulting snapshot JSON.</div>
+                </details>
+
+                <details class="cloud-brief-acc" open>
+                    <summary><span>2. Verified Bugs, Broken Links &amp; Exact Fixes</span><span id="cloud-bugs-count" style="font-size:11.5px;color:var(--muted);">0 findings</span></summary>
+                    <div class="cloud-brief-body" id="cloud-brief-findings">
+                        Findings will appear here grouped by severity (CRITICAL → HIGH → MEDIUM) with exact file/resource paths and remediation steps.
+                    </div>
+                </details>
+
+                <details class="cloud-brief-acc">
+                    <summary><span>3. Attacker Impact &amp; Defensive Exploitability Analysis (Deterministic)</span><span style="font-size:11.5px;color:var(--muted);">Defensive Risk Mapping</span></summary>
+                    <div class="cloud-brief-body" id="cloud-brief-exploitability">
+                        Maps each verified architectural or IAM finding to its defensive threat class (e.g., Lateral Privilege Escalation via wildcard IAM, Runtime Denial of Service via missing handler, Silent Data Loss via unpermitted SDK calls, or Poison-Message Exhaustion via missing DLQ) without generating weaponized payloads.
+                    </div>
+                </details>
+            </section>
+
+            <section id="view-cloud" class="surface plan-surface" style="display:none;" data-paid-feature="cloud">
+                <div class="plan-hero plan-hero-compact" style="padding-bottom:20px;margin-bottom:18px;">
+                    <div class="plan-hero-text">
+                        <p class="plan-eyebrow">Garuda Cloud Intelligence · Paid Tier (Teams &amp; Harness)</p>
+                        <h1 class="plan-title">Cloud Intelligence</h1>
+                        <p class="plan-lede">Deterministic Code-to-Cloud interaction graph, plain-language system brief, Code-to-IAM permission checks, 3-way drift, and defensive attacker-impact analysis—100% locally verified with zero LLM guesswork.</p>
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end;">
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                            <input type="file" id="cloud-snapshot-file" accept=".json" style="display:none;" onchange="handleCloudSnapshotFile(event)">
+                            <button type="button" class="btn-primary" onclick="document.getElementById('cloud-snapshot-file').click()">Load Cloud Snapshot JSON</button>
+                            <button type="button" class="btn-secondary" onclick="downloadCloudBriefHTML()">Download Brief Report</button>
+                            <button type="button" class="btn-secondary" onclick="downloadGranularReport('cloud_impact')">Download JSON</button>
+                        </div>
+                        <span style="font-size:11.5px;color:var(--muted);">Generate via: <code>~/garuda-teams/bin/garuda-cloud scan --json &lt;repo&gt; &gt; cloud.json</code></span>
+                    </div>
+                </div>
+
+                <div class="cloud-kpi-grid" id="cloud-kpis">
+                    <div class="cloud-kpi"><div class="val" id="cloud-kpi-res">0</div><div class="lbl">Canonical Cloud Resources</div></div>
+                    <div class="cloud-kpi"><div class="val" id="cloud-kpi-rel">0</div><div class="lbl">Verified &amp; Inferred Edges</div></div>
+                    <div class="cloud-kpi"><div class="val" id="cloud-kpi-find">0</div><div class="lbl">Bugs &amp; IAM Findings</div></div>
+                    <div class="cloud-kpi"><div class="val" id="cloud-kpi-verdict">READY</div><div class="lbl">Deterministic Gate Status</div></div>
+                </div>
+
+                <!-- CLEAN APPLE/LINEAR CODE-TO-CLOUD INTERACTION GRAPH -->
+                <div class="cloud-graph-frame">
+                    <div class="cloud-graph-topbar">
+                        <div class="cloud-graph-dots"><i></i><i></i><i></i><span id="cloud-graph-title" style="margin-left:6px;">Code-to-Cloud Topology · Awaiting Snapshot</span></div>
+                        <div style="display:flex;gap:8px;align-items:center;font-size:11.5px;">
+                            <span id="cloud-graph-status-pill" style="padding:2px 9px;border-radius:999px;background:#eaf5ee;color:#166534;border:1px solid #b8dec6;font-family:var(--font-mono,monospace);font-size:11px;">● DETERMINISTIC · 0 LLM TOKENS</span>
+                        </div>
+                    </div>
+                    <div class="cloud-graph-canvas" id="cloud-graph-svg-wrap">
+                        <svg viewBox="0 0 860 270" width="100%" role="img" aria-label="Code-to-Cloud interaction graph">
+                            <rect x="20" y="96" width="175" height="68" rx="10" fill="#ffffff" stroke="#d4d4cc" stroke-width="1.4"/>
+                            <text x="36" y="120" font-family="JetBrains Mono,monospace" font-size="10" fill="#767a72">1. SOURCE CODE</text>
+                            <text x="36" y="142" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#191b19">App &amp; SDK Calls</text>
+
+                            <rect x="235" y="96" width="175" height="68" rx="10" fill="#eaf5ee" stroke="#166534" stroke-width="1.4"/>
+                            <text x="251" y="120" font-family="JetBrains Mono,monospace" font-size="10" fill="#166534">2. COMPUTE</text>
+                            <text x="251" y="142" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#191b19">Lambda / Services</text>
+
+                            <rect x="450" y="96" width="175" height="68" rx="10" fill="#f1f5f9" stroke="#334155" stroke-width="1.4"/>
+                            <text x="466" y="120" font-family="JetBrains Mono,monospace" font-size="10" fill="#334155">3. ORCHESTRATION</text>
+                            <text x="466" y="142" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#191b19">Step Functions / SQS</text>
+
+                            <rect x="665" y="42" width="175" height="68" rx="10" fill="#fef7e6" stroke="#854d0e" stroke-width="1.4"/>
+                            <text x="681" y="66" font-family="JetBrains Mono,monospace" font-size="10" fill="#854d0e">4. DATA &amp; STORAGE</text>
+                            <text x="681" y="88" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#191b19">S3 · Glue · DynamoDB</text>
+
+                            <rect x="665" y="150" width="175" height="68" rx="10" fill="#ffffff" stroke="#191b19" stroke-width="1.4"/>
+                            <text x="681" y="174" font-family="JetBrains Mono,monospace" font-size="10" fill="#4a4d48">5. SECURITY GATE</text>
+                            <text x="681" y="196" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#191b19">IAM &amp; 3-Way Drift</text>
+
+                            <path d="M195 130 C215 130, 215 130, 235 130" fill="none" stroke="#4a4d48" stroke-width="1.5"/>
+                            <path d="M410 130 C430 130, 430 130, 450 130" fill="none" stroke="#166534" stroke-width="1.6"/>
+                            <path d="M625 120 C645 110, 645 85, 665 76" fill="none" stroke="#854d0e" stroke-width="1.5"/>
+                            <path d="M625 140 C645 150, 645 175, 665 184" fill="none" stroke="#191b19" stroke-width="1.5"/>
+                            <text x="430" y="250" text-anchor="middle" font-family="Inter,sans-serif" font-size="12" fill="#4a4d48">Click "Load Cloud Snapshot JSON" above to render your repository's live deterministic cloud graph.</text>
+                        </svg>
+                    </div>
+                    <div id="cloud-node-inspector" style="display:none;padding:10px 16px;border-top:1px solid var(--border,#e2e2da);background:#fafaf7;font-size:12px;color:var(--text);"></div>
+                    <div class="cloud-graph-footer">
+                        <div class="cloud-stage-cell"><strong>1. Source &amp; SDK</strong>Maps Go/Python/TS handlers &amp; AWS SDK calls</div>
+                        <div class="cloud-stage-cell"><strong>2. Compute &amp; IaC</strong>Links Terraform, SAM &amp; Serverless functions</div>
+                        <div class="cloud-stage-cell"><strong>3. Policy &amp; IAM</strong>Detects missing perms, wildcards &amp; broken handlers</div>
+                        <div class="cloud-stage-cell"><strong>4. Defensive Brief</strong>Plain-English fixes &amp; attacker-impact analysis</div>
+                    </div>
+                </div>
+
+                <!-- COLLAPSIBLE PLAIN-LANGUAGE BRIEF REPORT -->
+                <details class="cloud-brief-acc" open>
+                    <summary><span>1. Plain-Language System Brief — How Everything Interacts</span><span style="font-size:11.5px;color:var(--muted);">Collapse / Expand</span></summary>
+                    <div class="cloud-brief-body" id="cloud-brief-interactions">No cloud services or infrastructure integrations found in this workspace. If you believe Garuda missed cloud definitions, re-run <code>garuda-cloud scan --json &lt;repo&gt;</code> and load the resulting snapshot JSON.</div>
+                </details>
+
+                <details class="cloud-brief-acc" open>
+                    <summary><span>2. Verified Bugs, Broken Links &amp; Exact Fixes</span><span id="cloud-bugs-count" style="font-size:11.5px;color:var(--muted);">0 findings</span></summary>
+                    <div class="cloud-brief-body" id="cloud-brief-findings">
+                        Findings will appear here grouped by severity (CRITICAL → HIGH → MEDIUM) with exact file/resource paths and remediation steps.
+                    </div>
+                </details>
+
+                <details class="cloud-brief-acc">
+                    <summary><span>3. Attacker Impact &amp; Defensive Exploitability Analysis (Deterministic)</span><span style="font-size:11.5px;color:var(--muted);">Defensive Risk Mapping</span></summary>
+                    <div class="cloud-brief-body" id="cloud-brief-exploitability">
+                        Maps each verified architectural or IAM finding to its defensive threat class (e.g., Lateral Privilege Escalation via wildcard IAM, Runtime Denial of Service via missing handler, Silent Data Loss via unpermitted SDK calls, or Poison-Message Exhaustion via missing DLQ) without generating weaponized payloads.
+                    </div>
+                </details>
+            </section>
+
+<section id="view-plans" class="surface plan-surface" style="display:none;">
+                <div class="plan-hero plan-hero-compact">
+                    <div class="plan-hero-text">
+                        <h1 class="plan-title">Compare plans</h1>
+                        <p class="plan-lede">Everything Garuda does on your machine is free and stays free. Teams and Harness add what an organisation needs once many people and many agents change the same code.</p>
+                    </div>
+                </div>
+                <div class="plan-table-wrap">
+                    <table class="plan-table">
+                        <thead>
+                            <tr>
+                                <th scope="col" class="plan-col-feature"><span class="sr-only">Feature</span></th>
+                                <th scope="col"><div class="plan-col-name">Garuda Engine</div><div class="plan-col-price">Free · Apache-2.0</div><div class="plan-col-state plan-current">You have this</div></th>
+                                <th scope="col"><div class="plan-col-name">Garuda Teams</div><div class="plan-col-price">$35/dev/mo · Early access</div><div class="plan-col-state" id="plans-state-teams">Locked</div></th>
+                                <th scope="col"><div class="plan-col-name">Garuda Platform</div><div class="plan-col-price">$65/dev/mo · Cloud + Harness</div><div class="plan-col-state" id="plans-state-harness">Locked</div></th>
+                                <th scope="col"><div class="plan-col-name">Enterprise</div><div class="plan-col-price">Custom · 20+ seats</div><div class="plan-col-state">Air-gapped</div></th>
+                            </tr>
+                        </thead>
+                        <tbody id="plans-table-body"></tbody>
+                    </table>
+                </div>
+                <div class="plan-cta-row">
+                    <button type="button" class="btn-primary" onclick="openLicenseModal()">Enter access key</button>
+                    <a class="btn-secondary plan-mail" href="mailto:contact@getgaruda.in?subject=Garuda%20Teams%20and%20Harness%20access">Request access</a>
+                    <span class="plan-cta-note">Access is by invitation while Teams and Harness are in early access. Keys are issued by Garuda and expire on a set date.</span>
                 </div>
             </section>
         </main>
@@ -1349,7 +2079,7 @@
             <span class="kbd-chip" style="cursor:pointer;" onclick="closeCommandPalette()">ESC</span> </div>
         <div class="cmdk-list" id="cmdk-list"></div> <div class="cmdk-footer">
             <span><span class="kbd-chip">↑</span> <span class="kbd-chip">↓</span> navigate</span> <span><span class="kbd-chip">↵</span> open</span>
-            <span><span class="kbd-chip">esc</span> close</span> <span style="margin-left:auto;">Garuda Command Instrument v1.9.9</span>
+            <span><span class="kbd-chip">esc</span> close</span> <span style="margin-left:auto;">Garuda {{ .Version }}</span>
         </div></div> </div>
 <div id="ingest-doc-modal" class="modal-backdrop" onclick="if(event.target===this) closeIngestDocModal()"> <div class="modal-card" role="dialog" aria-modal="true" aria-label="Ingest Architectural Document">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;"> <div>
@@ -1370,7 +2100,7 @@
         <div class="form-field"> <label class="form-label" for="ingest-doc-path">Repository File Path</label>
             <input id="ingest-doc-path" class="form-input mono" placeholder="docs/adr/0004-zero-trust-agent-gate.md"> </div>
         <div class="form-field"> <label class="form-label" for="ingest-doc-content">Markdown Content (use backticks around code symbols and MUST / MUST NOT)</label>
-            <textarea id="ingest-doc-content" class="form-textarea" placeholder="# ADR-0004: Zero-Trust Agent Execution Gate&#10;&#10;## Decision&#10;- `RunGuard` must call `CompileContract` before evaluating agent diffs.&#10;- `HandleDashboard` must not call `DirectBankAPI` directly."></textarea> </div>
+            <textarea id="ingest-doc-content" class="form-textarea" placeholder="# ADR-0007: Payments go through the ledger service&#10;&#10;## Decision&#10;- `CheckoutHandler` must call `LedgerClient` to record a payment.&#10;- `CheckoutHandler` must not call `database/sql` directly."></textarea> </div>
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;"> <button type="button" class="btn-secondary" onclick="closeIngestDocModal()">Cancel</button>
             <button type="button" class="btn-primary" onclick="submitIngestDoc()">Ingest &amp; Connect to Code Graph →</button> </div></div>
 </div> 
@@ -1379,55 +2109,40 @@
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
             <div>
                 <div class="wb-pane-kicker">ZERO-CLI REPOSITORY ONBOARDING</div>
-                <h2 style="margin:2px 0 0; font-size:18px; font-weight:600; font-family:var(--font-serif);" id="ingest-repo-modal-title">Create Workspace &amp; Index Repository (Zero-CLI Studio)</h2>
+                <h2 style="margin:2px 0 0; font-size:18px; font-weight:600; font-family:var(--font-serif);" id="ingest-repo-modal-title">Index a repository</h2>
             </div>
             <button class="drawer-close" onclick="closeIngestRepoModal()">×</button>
         </div>
         <p style="color:var(--text-2); font-size:12.5px; margin:0 0 12px;">
-            Paste any GitHub / Git repository link (e.g., <code>https://github.com/myshra777-ai/garuda</code>) or local directory path. Garuda clones the repo, extracts its AST call graph, evaluates ADRs &amp; YAML policies, and seals an RFC 6962 receipt automatically.
+            Paste a Git repository URL or a folder path on this machine. Garuda clones it if needed, maps its functions and who calls them, and checks it against your rules. Your code stays on this machine.
         </p>
-        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
-            <span style="font-size:11px; color:var(--muted); align-self:center;">Workspace Presets:</span>
-            <button type="button" class="hint" onclick="fillWorkspaceNamePreset('demo-live')">demo-live</button>
-            <button type="button" class="hint" onclick="fillWorkspaceNamePreset('payments-v2')">payments-v2</button>
-            <button type="button" class="hint" onclick="fillWorkspaceNamePreset('chi-router')">chi-router</button>
-            <button type="button" class="hint" onclick="fillWorkspaceNamePreset('cobra-cli')">cobra-cli</button>
-            <button type="button" class="hint" onclick="fillWorkspaceNamePreset('audit-sandbox')">audit-sandbox</button>
-        </div>
-        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
-            <span style="font-size:11px; color:var(--muted); align-self:center;">Repo / Path Presets:</span>
-            <button type="button" class="hint" onclick="fillRepoPreset('.', '')">. (Current Repo)</button>
-            <button type="button" class="hint" onclick="fillRepoPreset('~/garuda-validation/go/chi', '')">~/garuda-validation/go/chi</button>
-            <button type="button" class="hint" onclick="fillRepoPreset('~/garuda-validation/go/cobra', '')">~/garuda-validation/go/cobra</button>
-            <button type="button" class="hint" onclick="fillRepoPreset('https://github.com/myshra777-ai/garuda', '')">myshra777-ai/garuda</button>
-            <button type="button" class="hint" onclick="fillRepoPreset('', '')">Empty Workspace (No Repo)</button>
-        </div>
         <div class="form-field">
-            <label class="form-label" for="ingest-repo-url">Repository Git URL or Local Path</label>
-            <input id="ingest-repo-url" class="form-input mono" value="https://github.com/myshra777-ai/garuda" placeholder="https://github.com/owner/repository or ~/path/to/repo">
+            <label class="form-label" for="ingest-repo-url">Repository URL or folder path</label>
+            <input id="ingest-repo-url" class="form-input mono" value="" placeholder="https://github.com/owner/repository or ~/path/to/repo" autocomplete="off">
         </div>
         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
             <div class="form-field">
-                <label class="form-label" for="ingest-repo-workspace">Target Workspace</label>
+                <label class="form-label" for="ingest-repo-workspace">Workspace</label>
                 <input id="ingest-repo-workspace" class="form-input mono" value="{{ .WorkspaceName }}" placeholder="default">
             </div>
             <div class="form-field">
-                <label class="form-label" for="ingest-repo-branch">Branch / Tag (Optional)</label>
-                <input id="ingest-repo-branch" class="form-input mono" placeholder="main (default HEAD)">
+                <label class="form-label" for="ingest-repo-branch">Branch or tag (optional)</label>
+                <input id="ingest-repo-branch" class="form-input mono" placeholder="default branch">
             </div>
         </div>
-        <div id="ingest-repo-progress" style="display:none; margin:12px 0; padding:12px; border-radius:8px; background:var(--bg-primary); border:1px solid var(--border-subtle);">
-            <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600; margin-bottom:6px;">
-                <span id="ingest-repo-step-text">1/3 · Cloning &amp; resolving repository tree…</span>
-                <span class="mono" id="ingest-repo-pct">35%</span>
+        <div id="ingest-repo-progress" role="status" aria-live="polite" style="display:none; margin:12px 0; padding:12px; border-radius:8px; background:var(--bg-primary); border:1px solid var(--border-subtle);">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:12px; font-weight:600;">
+                <span id="ingest-repo-step-text">Indexing…</span>
+                <span class="mono" id="ingest-repo-elapsed"></span>
             </div>
-            <div class="pulse-bar-track"><div id="ingest-repo-bar" style="background:var(--accent-emerald); width:35%; transition:width 260ms ease;"></div></div>
+            <div class="pulse-bar-track ingest-indeterminate" id="ingest-repo-track" style="margin-top:8px;"><div id="ingest-repo-bar"></div></div>
+            <div id="ingest-repo-result" style="display:none; margin-top:10px; font-size:12.5px;"></div>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:16px; flex-wrap:wrap;">
-            <button type="button" class="btn-secondary" onclick="submitCreateEmptyWorkspace()">✨ Create Empty Workspace &amp; Switch</button>
+            <button type="button" class="btn-secondary" onclick="submitCreateEmptyWorkspace()">Create an empty workspace</button>
             <div style="display:flex; gap:8px;">
                 <button type="button" class="btn-secondary" onclick="closeIngestRepoModal()">Cancel</button>
-                <button type="button" class="btn-primary" id="ingest-repo-submit-btn" onclick="submitIngestRepo()">🚀 Create Workspace &amp; Index Repo →</button>
+                <button type="button" class="btn-primary" id="ingest-repo-submit-btn" onclick="submitIngestRepo()">Index repository</button>
             </div>
         </div>
     </div>
@@ -1441,6 +2156,26 @@
         <div id="info-modal-body" style="font-size:12px; color:var(--text);"></div> <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
             <button type="button" class="btn-secondary" onclick="copyInfoModalContent()">📋 Copy Content</button> <button type="button" class="btn-primary" onclick="closeInfoModal()">Close</button>
         </div></div> </div>
+
+<div id="license-modal" class="modal-backdrop" onclick="if(event.target===this) closeLicenseModal()">
+    <div class="modal-card license-card" role="dialog" aria-modal="true" aria-labelledby="license-modal-title">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px;">
+            <div>
+                <h2 style="margin:0; font-size:18px; font-weight:650;" id="license-modal-title">Enter your access key</h2>
+                <p class="license-help">Paste the key Garuda sent you. It unlocks Garuda Teams, Garuda Harness or both, until the date it expires.</p>
+            </div>
+            <button class="drawer-close" onclick="closeLicenseModal()" aria-label="Close">×</button>
+        </div>
+        <label for="license-key-input" class="sr-only">Access key</label>
+        <textarea id="license-key-input" class="license-input" rows="4" spellcheck="false" autocomplete="off" placeholder="glk1…"></textarea>
+        <p class="license-error" id="license-error" role="alert"></p>
+        <p class="license-note">The key is checked on this machine. Nothing is sent to Garuda.</p>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+            <button type="button" class="btn-secondary" onclick="closeLicenseModal()">Cancel</button>
+            <button type="button" class="btn-primary" id="license-submit" onclick="submitLicenseKey()">Unlock</button>
+        </div>
+    </div>
+</div>
 
 <!-- Modal: Organization Tenant & Team Member Invite Manager (Tenant Owner Only) -->
 <div id="team-invite-modal" class="modal-backdrop" onclick="if(event.target===this) closeTeamInviteModal()">
@@ -1499,6 +2234,140 @@
     </div>
 </div>
 
+
+
+<!-- REPORTS & GRANULAR EXPORTS MODAL -->
+<div id="export-center-modal" class="modal-backdrop" onclick="if(event.target===this) closeExportCenterModal()">
+  <div class="modal-card" role="dialog" aria-modal="true" style="max-width:720px;width:94%;padding:22px 24px;">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
+      <div>
+        <div class="wb-pane-kicker">GARUDA REPORTS &amp; COMPLIANCE EXPORTS</div>
+        <h2 style="margin:3px 0 4px;font-size:18px;">Download Detailed Summary or Filtered Audit Packs</h2>
+        <p style="margin:0;font-size:12px;color:var(--text-2);">Free users can download the Detailed Summary PDF. Paid Teams &amp; Harness plans unlock granular per-panel exports, commit history, evidence packs, and custom filters.</p>
+      </div>
+      <button type="button" class="btn-secondary" onclick="closeExportCenterModal()" style="height:28px;">✕</button>
+    </div>
+
+    <div id="export-paid-filters" data-paid-feature="exports" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border,#d8d8d0);">
+      <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Fine-Grained Report Filters <span class="paid-lock-pill">Teams / Harness</span></div>
+      <div class="export-filter-grid">
+        <label>Date From<input type="date" id="exp-date-from"></label>
+        <label>Date To<input type="date" id="exp-date-to"></label>
+        <label>Sort By
+          <select id="exp-sort-by">
+            <option value="date_desc">Date (Newest First)</option>
+            <option value="date_asc">Date (Oldest First)</option>
+            <option value="severity">Severity (Critical First)</option>
+            <option value="reviewer">Reviewer</option>
+            <option value="author">Author / Co-Author</option>
+            <option value="service">Service</option>
+          </select>
+        </label>
+        <label>Author / Co-Author<input type="text" id="exp-author" placeholder="e.g. @rohit or email"></label>
+        <label>Reviewer<input type="text" id="exp-reviewer" placeholder="e.g. @payments-lead"></label>
+        <label>Service / Function<input type="text" id="exp-service-func" placeholder="e.g. payments / ChargeCard"></label>
+      </div>
+    </div>
+
+    <div class="export-actions-grid">
+      <div class="export-option-card">
+        <h4><span>Detailed Summary Report</span><span style="font-size:10.5px;color:#166534;font-weight:600;">Free</span></h4>
+        <p>Full workspace architecture, blast-radius summary, and rulebook status (PDF).</p>
+        <button type="button" class="btn-primary" onclick="downloadWorkspaceReport()" style="margin-top:4px;">Download Detailed Summary</button>
+      </div>
+
+      <div class="export-option-card" data-paid-feature="exports">
+        <h4><span>Commit History &amp; Attribution</span><span class="paid-lock-pill">Paid</span></h4>
+        <p>Filtered commit-level rule violations, authors, co-authors, and introducing SHAs (JSON/CSV).</p>
+        <button type="button" class="btn-secondary" onclick="downloadGranularReport('commit_history')" style="margin-top:4px;">Download Commit History</button>
+      </div>
+
+      <div class="export-option-card" data-paid-feature="exports">
+        <h4><span>Evidence &amp; Merkle Receipts</span><span class="paid-lock-pill">Paid</span></h4>
+        <p>RFC 6962 receipts, human-ratified corrections, and reviewer approvals with SHA-256 digest.</p>
+        <button type="button" class="btn-secondary" onclick="downloadGranularReport('evidence_receipts')" style="margin-top:4px;">Download Evidence Pack</button>
+      </div>
+
+      <div class="export-option-card" data-paid-feature="exports">
+        <h4><span>Cloud Intelligence &amp; Drift</span><span class="paid-lock-pill">Paid</span></h4>
+        <p>Code-to-IAM findings, serverless topology, and 3-way IaC drift report.</p>
+        <button type="button" class="btn-secondary" onclick="downloadGranularReport('cloud_impact')" style="margin-top:4px;">Download Cloud Report</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="upgrade-gate-modal" class="modal-backdrop" onclick="if(event.target===this) closeUpgradeGateModal()">
+    <div class="modal-card upgrade-gate-card" role="dialog" aria-modal="true" aria-labelledby="upgrade-gate-title">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:10px;">
+            <div>
+                <div class="wb-pane-kicker" id="upgrade-gate-kicker">GARUDA TEAMS · PAID PLAN FEATURE</div>
+                <h2 style="margin:2px 0 0; font-size:18px; font-weight:680;" id="upgrade-gate-title">Unlock with Garuda Teams</h2>
+                <p style="margin:6px 0 0; font-size:12.5px; color:var(--text-2);" id="upgrade-gate-desc">This capability is part of Garuda Teams. Enter an access key to unlock it on this machine immediately.</p>
+            </div>
+            <button type="button" class="drawer-close" onclick="closeUpgradeGateModal()">×</button>
+        </div>
+        <table class="upgrade-gate-table">
+            <thead>
+                <tr><th>Capability</th><th>Engine (Free)</th><th>Teams ($35)</th><th>Platform ($65)</th><th>Enterprise</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>AST Graph, Blast Radius, Talon Gate, P5/P6/P7 &amp; 60 MCP Tools</td><td>Included</td><td>Included</td><td>Included</td><td>Included</td></tr>
+                <tr><td>Detailed Summary PDF Report (Local Workspace)</td><td>Included</td><td>Included</td><td>Included</td><td>Included</td></tr>
+                <tr><td>PR Change Briefs, P4 Multi-Repo Org Graph &amp; Manager Alerts</td><td>—</td><td>Included</td><td>Included</td><td>Included</td></tr>
+                <tr><td>Per-Panel Downloads &amp; Filtered Reports (Date, Author, Co-Author, Reviewer, Service, Function)</td><td>—</td><td>Included</td><td>Included</td><td>Included</td></tr>
+                <tr><td>Garuda Cloud Intelligence (AWS/IaC Graph, Code-to-IAM, 3-Way Drift &amp; Attacker Impact)</td><td>—</td><td>Add-on</td><td>Included</td><td>Included</td></tr>
+                <tr><td>4-Role Leased Agent Orchestration, Monotonic Repair &amp; Human-Ratified Firewall</td><td>—</td><td>—</td><td>Included</td><td>Included</td></tr>
+                <tr><td>Air-Gapped Self-Hosting (20+ seats), SSO/SAML, RBAC &amp; SLA</td><td>—</td><td>—</td><td>—</td><td>Included</td></tr>
+            </tbody>
+        </table>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <button type="button" class="btn-secondary" onclick="closeUpgradeGateModal(); showView('plans');">Full Plan Comparison</button>
+            <div style="display:flex; gap:8px;">
+                <a class="btn-secondary" href="mailto:contact@getgaruda.in?subject=Garuda%20Teams%20and%20Harness%20Access">Request Access</a>
+                <button type="button" class="btn-primary" onclick="closeUpgradeGateModal(); openLicenseModal();">Enter Access Key</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="draft-adr-modal" class="modal-backdrop" onclick="if(event.target===this) closeDraftADRModal()">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="Draft ADR and Policy Proposal">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <div>
+                <div class="wb-pane-kicker">P12 · HUMAN-APPROVED DRAFT ADR &amp; POLICY</div>
+                <h2 style="margin:2px 0 0; font-size:17px; font-weight:700;">Propose Draft ADR + Companion YAML Policy</h2>
+            </div>
+            <button class="drawer-close" onclick="closeDraftADRModal()">×</button>
+        </div>
+        <p style="color:var(--text-2); font-size:12px; margin:0 0 12px;">Generates a MADR Markdown ADR and Garuda YAML policy strictly in memory for human review. Never written or enforced automatically.</p>
+        <div class="form-field">
+            <label class="form-label" for="draft-adr-title">ADR Title</label>
+            <input id="draft-adr-title" class="form-input" placeholder="e.g., Isolate Payment Handlers from Direct SQL">
+        </div>
+        <div class="form-field">
+            <label class="form-label" for="draft-adr-decision">Decision Statement</label>
+            <input id="draft-adr-decision" class="form-input" placeholder="e.g., Payment handlers must route persistence through PaymentRepository">
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 110px 110px 1fr; gap:8px;">
+            <div class="form-field"><label class="form-label" for="draft-adr-subject">Rule Subject</label><input id="draft-adr-subject" class="form-input mono" placeholder="internal/payment"></div>
+            <div class="form-field"><label class="form-label" for="draft-adr-modality">Modality</label><select id="draft-adr-modality" class="form-select"><option value="MUST_NOT">MUST_NOT</option><option value="MUST">MUST</option></select></div>
+            <div class="form-field"><label class="form-label" for="draft-adr-predicate">Predicate</label><select id="draft-adr-predicate" class="form-select"><option value="IMPORTS">IMPORTS</option><option value="CALLS">CALLS</option></select></div>
+            <div class="form-field"><label class="form-label" for="draft-adr-object">Rule Target</label><input id="draft-adr-object" class="form-input mono" placeholder="database/sql"></div>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-bottom:12px;">
+            <button type="button" class="btn-primary" onclick="generateDraftADRFromUI()">Generate Proposal</button>
+        </div>
+        <div id="draft-adr-output" style="display:none;">
+            <div class="detail-section-title">Proposed MADR Markdown &amp; YAML Policy</div>
+            <pre id="draft-adr-preview" class="mono" style="max-height:240px; overflow:auto; padding:10px; border-radius:8px; background:var(--bg-primary); border:1px solid var(--border-subtle); font-size:11.5px; white-space:pre-wrap;"></pre>
+            <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
+                <button type="button" class="btn-secondary" onclick="copyDraftADROutput()">📋 Copy Markdown + YAML</button>
+                <button type="button" class="btn-primary" onclick="closeDraftADRModal()">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
 <div id="toast-container" class="garuda-toast-container"></div> <script>window.GARUDA_WORKSPACE = "{{ .WorkspaceName }}";
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.getRegistrations().then(function(regs) {

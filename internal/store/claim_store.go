@@ -50,16 +50,77 @@ func ResolveWorkspaceID(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.U
 		return id, nil
 	}
 
-	err := pool.QueryRow(ctx, `
+	rows, err := pool.Query(ctx, `
 		SELECT id FROM workspaces
 		 WHERE tenant_id = $1 AND name = $2
 		 ORDER BY created_at ASC, id ASC
-		 LIMIT 1
-	`, tenantID, name).Scan(&id)
+		 LIMIT 2
+	`, tenantID, name)
 	if err != nil {
+		return uuid.Nil, fmt.Errorf("lookup workspace %q for tenant %s: %w", name, tenantID, err)
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var wid uuid.UUID
+		if scanErr := rows.Scan(&wid); scanErr != nil {
+			return uuid.Nil, fmt.Errorf("scan workspace %q for tenant %s: %w", name, tenantID, scanErr)
+		}
+		ids = append(ids, wid)
+	}
+	if err := rows.Err(); err != nil {
+		return uuid.Nil, fmt.Errorf("iterate workspace %q for tenant %s: %w", name, tenantID, err)
+	}
+	if len(ids) == 0 {
 		return uuid.Nil, fmt.Errorf("workspace %q not found for tenant %s", name, tenantID)
 	}
-	return id, nil
+	if len(ids) > 1 {
+		return uuid.Nil, fmt.Errorf("ambiguous workspace %q matched %d records in tenant %s", name, len(ids), tenantID)
+	}
+	return ids[0], nil
+}
+
+// ResolveTenantForWorkspace selects the tenant UUID for a CLI operation.
+//
+// Precedence:
+//  1. If GARUDA_TENANT_ID was explicitly set in the environment (tenantEnvSet),
+//     explicitTenant is always honored so multi-tenant isolation is never bypassed.
+//  2. If GARUDA_TENANT_ID was unset and wsName is non-empty:
+//     - If (explicitTenant, wsName) already exists, stay on explicitTenant.
+//     - Otherwise, if wsName exists under exactly ONE tenant in workspaces
+//     (e.g. a workspace created from the Web Dashboard under the user's own
+//     tenant), return that tenant so CLI commands target the real workspace
+//     without requiring GARUDA_TENANT_ID to be exported manually.
+//     - If 0 or >1 tenants match, fall back safely to explicitTenant.
+func ResolveTenantForWorkspace(ctx context.Context, pool *pgxpool.Pool, explicitTenant uuid.UUID, tenantEnvSet bool, wsName string) uuid.UUID {
+	wsName = strings.TrimSpace(wsName)
+	if tenantEnvSet || pool == nil || wsName == "" {
+		return explicitTenant
+	}
+	var existingID uuid.UUID
+	if err := pool.QueryRow(ctx, `
+		SELECT id FROM workspaces WHERE tenant_id = $1 AND name = $2 LIMIT 1
+	`, explicitTenant, wsName).Scan(&existingID); err == nil && existingID != uuid.Nil {
+		return explicitTenant
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT DISTINCT tenant_id FROM workspaces WHERE name = $1 LIMIT 2
+	`, wsName)
+	if err != nil {
+		return explicitTenant
+	}
+	defer rows.Close()
+	var matched []uuid.UUID
+	for rows.Next() {
+		var tid uuid.UUID
+		if rows.Scan(&tid) == nil && tid != uuid.Nil {
+			matched = append(matched, tid)
+		}
+	}
+	if len(matched) == 1 {
+		return matched[0]
+	}
+	return explicitTenant
 }
 
 // EnsureWorkspaceID resolves the named workspace (or the most recently updated
@@ -103,6 +164,23 @@ func EnsureWorkspaceID(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UU
 	return resolvedID, wsName, nil
 }
 
+// ClearDocument removes the claims stored for one document (any spelling
+// of its path), for a document that no longer yields any: without it a
+// rule deleted from AGENTS.md stayed in force after re-ingesting.
+func (s *ClaimStore) ClearDocument(ctx context.Context, tenantID uuid.UUID, workspace, docPath string) error {
+	workspaceID, err := ResolveWorkspaceID(ctx, s.pool, tenantID, workspace)
+	if err != nil {
+		return err
+	}
+	docPath = normalizeClaimDocPath(docPath)
+	_, err = s.pool.Exec(ctx, `
+		DELETE FROM document_claims
+		WHERE tenant_id = $1 AND workspace_id = $2
+		  AND `+knowledge.SameDocumentSQL("document_path", "$3")+`
+	`, tenantID, workspaceID, docPath)
+	return err
+}
+
 // SaveClaims clears existing claims for the target document path (both relative and absolute forms)
 // and persists the fresh deduplicated batch atomically.
 func (s *ClaimStore) SaveClaims(ctx context.Context, claims []knowledge.ClaimIR) error {
@@ -132,14 +210,18 @@ func (s *ClaimStore) SaveClaims(ctx context.Context, claims []knowledge.ClaimIR)
 		return fmt.Errorf("resolve workspace %q: %w", workspace, err)
 	}
 
+	// Replace this document's earlier claims, stored under this path or
+	// another spelling of the same file (absolute vs repository-relative).
+	// Matching on the base name alone made every AGENTS.md replace every
+	// other AGENTS.md: ingesting api/spec/AGENTS.md erased the rules of the
+	// root AGENTS.md, so which rules survived depended on walk order.
 	for path := range docPaths {
-		base := filepath.Base(path)
 		_, err := tx.Exec(ctx, `
-			DELETE FROM document_claims 
+			DELETE FROM document_claims
 			WHERE tenant_id = $1
 			  AND workspace_id = $2
-			  AND (document_path = $3 OR document_path LIKE '%' || $3 OR document_path LIKE '%/' || $4)
-		`, tenantID, workspaceID, path, base)
+			  AND `+knowledge.SameDocumentSQL("document_path", "$3")+`
+		`, tenantID, workspaceID, path)
 		if err != nil {
 			return fmt.Errorf("failed to clear old claims for %s: %w", path, err)
 		}

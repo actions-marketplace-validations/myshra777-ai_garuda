@@ -25,8 +25,8 @@ var toolArgWhitelist = map[string][]string{
 	"garuda.detect_contradictions":       {"workspace", "scope", "status", "tenant_id"},
 	"garuda.propose_decision":            {"scope_domain", "scope_system", "workspace", "tenant_id"},
 	"garuda.create_task":                 {"workspace", "title", "description", "priority", "owner_agent_id", "target_agent_id", "agent_id", "task_id", "scope_domain", "scope_system", "tenant_id"},
-	"garuda.handoff":                     {"task_id", "source_agent_id", "target_agent_id", "workspace", "tenant_id"},
-	"garuda.resume":                      {"agent_id", "checkpoint_id", "workspace", "tenant_id"},
+	"garuda.handoff":                     {"task_id", "source_agent_id", "target_agent_id", "reason", "checkpoint_digest", "workspace", "tenant_id"},
+	"garuda.resume":                      {"agent_id", "checkpoint_id", "workspace", "tenant_id", "inspect_only", "current_revision", "current_policy_digest", "current_graph_fingerprint"},
 	"garuda.talon_pre_edit":              {"workspace", "target", "symbol", "file", "include_fixtures", "tenant_id"},
 	"garuda.talon_verify_edit":           {"workspace", "repo_dir", "staged", "diff", "files", "save_ledger", "save_to_ledger", "tenant_id"},
 	"garuda.disambiguate_logic":          {"workspace", "team", "concept", "include_fixtures", "tenant_id"},
@@ -38,7 +38,7 @@ var toolArgWhitelist = map[string][]string{
 	"garuda.synthesize_rulebook":         {"workspace", "output", "output_path", "path", "tenant_id"},
 	"garuda.approve_base_rulebook":       {"workspace", "approved_by", "output", "output_path", "path", "tenant_id"},
 	"garuda.criticality_tiers":           {"workspace", "tier_filter", "surface_name", "package_pattern", "criticality_tier", "tenant_id"},
-	"garuda.docs_graph":                  {"workspace", "doc_type", "tenant_id"},
+	"garuda.docs_graph":                  {"workspace", "doc_type", "query", "include_knowledge", "tenant_id"},
 	"garuda.docs_ingest":                 {"workspace", "path", "title", "doc_type", "tenant_id"},
 	"garuda.doctor_diagnose":             {"workspace", "fix", "tenant_id"},
 	"garuda.build_matrix_check":          {"workspace", "repo_dir", "diff", "tenant_id"},
@@ -58,6 +58,12 @@ var toolArgWhitelist = map[string][]string{
 	"garuda.test_coverage":               {"tenant_id", "workspace", "symbol", "name", "package", "include_fixtures"},
 	"garuda.audit_export":                {"workspace", "format", "tenant_id"},
 	"garuda.preflight_bundle":            {"workspace", "target", "symbol", "name", "include_fixtures", "tenant_id"},
+	"garuda.change_history":              {"workspace", "repo_dir", "limit", "since_commit", "file", "line", "include_authors", "tenant_id"},
+	"garuda.onboarding_brief":            {"workspace", "agent_id", "tenant_id"},
+	"garuda.draft_adr":                   {"workspace", "number", "title", "context", "decision", "consequences", "rule_subject", "rule_modality", "rule_predicate", "rule_object", "severity", "tenant_id"},
+	"garuda.pr_brief":                    {"workspace", "symbol", "target", "diff", "staged", "files", "services", "repo_dir", "max_depth", "include_inferred", "format", "tenant_id"},
+	"garuda.contract_audit":              {"repo_dir", "base_spec", "head_spec", "format", "workspace", "tenant_id"},
+	"garuda.runtime_reconcile":           {"otel_file", "otel_json", "repo_dir", "workspace", "tenant_id"},
 }
 
 func filterArgs(toolName string, args map[string]interface{}) map[string]interface{} {

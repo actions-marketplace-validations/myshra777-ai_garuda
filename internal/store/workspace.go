@@ -187,8 +187,47 @@ func (s *PostgresStore) AddRepository(
 		repoName = "primary"
 	}
 
+	// One repository per (tenant, workspace, module path): re-analysing the
+	// same module from a different URL or folder (a re-run of setup, a fresh
+	// clone) updates that row instead of failing on the unique index.
+	if modulePath != "" {
+		var existingID uuid.UUID
+		lookupErr := s.pool.QueryRow(ctx, `
+			SELECT id FROM repositories
+			 WHERE tenant_id = $1 AND workspace_id = $2 AND module_path = $3
+			 LIMIT 1
+		`, tenantID, workspaceID, modulePath).Scan(&existingID)
+		if lookupErr == nil {
+			// Keep the old URL if another repository in the workspace already uses the new one.
+			if _, err := s.pool.Exec(ctx, `
+				UPDATE repositories r
+				   SET url = CASE WHEN EXISTS (
+				             SELECT 1 FROM repositories o
+				              WHERE o.workspace_id = r.workspace_id AND o.url = $2 AND o.id <> r.id)
+				             THEN r.url ELSE $2 END,
+				       provider = $3, default_branch = $4, language = $5, updated_at = NOW()
+				 WHERE r.id = $1 AND r.workspace_id = $6
+			`, existingID, url, provider, defaultBranch, language, workspaceID); err != nil {
+				return nil, fmt.Errorf("failed to update repository: %w", err)
+			}
+			return &Repository{
+				ID:             existingID,
+				WorkspaceID:    workspaceID,
+				Provider:       provider,
+				URL:            url,
+				DefaultBranch:  defaultBranch,
+				Language:       language,
+				ModulePath:     modulePath,
+				Enabled:        true,
+				AnalysisStatus: "pending",
+				CreatedAt:      time.Now().UTC(),
+				UpdatedAt:      time.Now().UTC(),
+			}, nil
+		}
+	}
+
 	id := uuid.New()
-	_, err = s.pool.Exec(ctx, `
+	err = s.pool.QueryRow(ctx, `
 		INSERT INTO repositories (
 			id, tenant_id, workspace_id, name, provider, url, default_branch, language, module_path,
 			enabled, analysis_status, created_at, updated_at
@@ -201,7 +240,8 @@ func (s *PostgresStore) AddRepository(
 		    language = EXCLUDED.language,
 		    module_path = EXCLUDED.module_path,
 		    updated_at = NOW()
-	`, id, tenantID, workspaceID, repoName, provider, url, defaultBranch, language, modulePath)
+		RETURNING id
+	`, id, tenantID, workspaceID, repoName, provider, url, defaultBranch, language, modulePath).Scan(&id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to add repository: %w", err)
 	}
@@ -312,7 +352,7 @@ func (s *PostgresStore) GetWorkspaceByName(ctx context.Context, tenantIDStr, nam
 		return nil, err
 	}
 	var w Workspace
-	err = s.pool.QueryRow(ctx, `SELECT id, tenant_id, name, root_path, is_go_work, description, created_at, updated_at FROM workspaces WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(
+	err = s.pool.QueryRow(ctx, `SELECT id, tenant_id, name, COALESCE(root_path, '.'), COALESCE(is_go_work, false), COALESCE(description, ''), created_at, updated_at FROM workspaces WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(
 		&w.ID, &w.TenantID, &w.Name, &w.RootPath, &w.IsGoWork, &w.Description, &w.CreatedAt, &w.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -339,12 +379,31 @@ func (s *PostgresStore) DeleteWorkspaceByName(ctx context.Context, tenantIDStr, 
 // GetRepositoryByURL finds a repository by its origin URL
 func (s *PostgresStore) GetRepositoryByURL(ctx context.Context, workspaceID uuid.UUID, repoURL string) (*Repository, error) {
 	var r Repository
-	err := s.pool.QueryRow(ctx, `SELECT id, url, default_branch, language, module_path, enabled, analysis_status FROM repositories WHERE workspace_id = $1 AND url = $2 LIMIT 1`, workspaceID, repoURL).Scan(
-		&r.ID, &r.URL, &r.DefaultBranch, &r.Language, &r.ModulePath, &r.Enabled, &r.AnalysisStatus)
+	err := s.pool.QueryRow(ctx, `SELECT id, url, default_branch, language, module_path, enabled, analysis_status, current_commit, last_analyzed_at FROM repositories WHERE workspace_id = $1 AND url = $2 LIMIT 1`, workspaceID, repoURL).Scan(
+		&r.ID, &r.URL, &r.DefaultBranch, &r.Language, &r.ModulePath, &r.Enabled, &r.AnalysisStatus, &r.CurrentCommit, &r.LastAnalyzedAt)
 	if err != nil {
 		return nil, err
 	}
 	return &r, nil
+}
+
+// GetRepoGraphCounts returns persisted non-external entity and claim counts for a repository.
+func (s *PostgresStore) GetRepoGraphCounts(ctx context.Context, workspaceID, repoID uuid.UUID) (entities int64, claims int64, err error) {
+	err = s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM entities
+		WHERE workspace_id = $1 AND repository_id = $2 AND kind <> 'external'
+	`, workspaceID, repoID).Scan(&entities)
+	if err != nil {
+		return 0, 0, err
+	}
+	err = s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM claims
+		WHERE workspace_id = $1 AND repository_id = $2
+	`, workspaceID, repoID).Scan(&claims)
+	if err != nil {
+		return entities, 0, err
+	}
+	return entities, claims, nil
 }
 
 // RemoveRepositoryByURL deletes a repository from a workspace

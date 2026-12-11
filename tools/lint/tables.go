@@ -16,6 +16,7 @@ package lint
 // The test is the source of truth.
 var WorkspaceScopedTables = map[string]bool{
 	"api_contracts":                   true,
+	"check_decisions":                 true,
 	"claim_verifications":             true,
 	"claims":                          true,
 	"contradictions":                  true,
@@ -24,12 +25,14 @@ var WorkspaceScopedTables = map[string]bool{
 	"data_logic_audit_ledger":         true,
 	"decisions":                       true,
 	"document_claims":                 true,
+	"document_knowledge":              true,
 	"entities":                        true,
 	"financial_audit_reconciliations": true,
 	"impact_assessments":              true,
 	"logic_variants_registry":         true,
 	"mcp_agent_watermarks":            true,
 	"mcp_sessions":                    true,
+	"policies":                        true,
 	"policy_evaluations":              true,
 	"relationships":                   true,
 	"repositories":                    true,
@@ -40,4 +43,7 @@ var WorkspaceScopedTables = map[string]bool{
 	"workspace_documents":             true,
 	"workspace_members":               true,
 	"workspace_modules":               true,
+	"rule_violation_history":          true,
+	"workspace_doc_coverage":          true,
+	"workspace_history_cursors":       true,
 }

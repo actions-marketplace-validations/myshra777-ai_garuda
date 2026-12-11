@@ -1,5 +1,7 @@
 # Installing Garuda
 
+> **Release selection:** Use the [latest published stable artifact](https://github.com/myshra777-ai/garuda/releases/latest) when release-backed behavior is required. Building `main` uses development source, which includes the December 11 changes but is not a substitute for stable artifact acceptance. Before upgrading, back up data, retain previous binaries, rehearse on an isolated copy and verify representative policy decisions. See [release history](docs/RELEASE_HISTORY.md) and [current evidence](docs/benchmarks/DECEMBER_2026_UPDATE.md).
+
 Garuda runs on **Windows 10/11, macOS, Linux, ChromeOS (Linux container) and Android (Termux)**. One command installs everything into your home folder. No `sudo` for the default path, and no administrator rights, except that on a Windows PC without the Microsoft Visual C++ runtime, Windows asks once for permission to install it.
 
 - [Quick start](#quick-start)
@@ -244,6 +246,8 @@ On Windows use `.\bin\garuda.exe doctor`. Then open `http://localhost:8080/login
 
 Use the path `./bin/garuda-mcp` (or an absolute path) if the binary is not on your `PATH`, and use your own `DATABASE_URL` if you set one. Claude Code and Codex users can also install the plugin: see the README for `/plugin marketplace add myshra777-ai/garuda`.
 
+Clients that add a server by URL can use `garuda-mcp --http` instead, at `http://127.0.0.1:8096/mcp`; see [`docs/MCP_HTTP.md`](docs/MCP_HTTP.md).
+
 ## Update, stop, uninstall
 
 **Update:** run the installer again. It first checks that your checkout has no tracked local changes and no local commits, then updates to `origin/main` and rebuilds. If either check fails it stops with a message and changes nothing.
@@ -297,3 +301,22 @@ Being upfront about what is and is not covered by automated or manual runs:
 | Download sources (go.dev, Maven Central, EnterpriseDB) | URLs follow the vendors' published layouts; availability depends on your network |
 
 The `installer-e2e` workflow (manual, in GitHub Actions) runs the full installer on Ubuntu, macOS and Windows runners and uploads the logs. Run it from the Actions tab to produce a current result for your commit.
+
+
+### Explicit prerelease archives
+
+Prereleases leave the default install and stable package channels unchanged.
+Select the exact tag shown on the GitHub prerelease page. From a Garuda checkout
+containing the release helper, run:
+
+```sh
+python3 scripts/fetch_release.py --tag "$TAG" --output ./garuda-download
+```
+
+The helper chooses the current platform by default and checks the exact archive
+against the checksum manifest from the same tag. For a staged acceptance run,
+add --assets-dir pointing to the artifact directory instead. Extract the verified
+archive to a new directory and run its setup.sh or setup.ps1. Keep the prior
+installation and back up your database before any migration. SHA-256 checks
+detect archive changes against the manifest. Verify GitHub provenance separately
+when it is provided.
