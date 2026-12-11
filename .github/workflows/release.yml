@@ -46,7 +46,7 @@ jobs:
     name: Verify docs, manifests and tests for the tag
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ env.SOURCE_REF }}
       - uses: actions/setup-go@v7
@@ -90,7 +90,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ env.SOURCE_REF }}
       - uses: actions/setup-go@v7
@@ -136,7 +136,7 @@ jobs:
       GARUDA_EMAIL: release-fixture@example.invalid
       GARUDA_WORKSPACE: release-fixture
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ env.SOURCE_REF }}
       - uses: actions/setup-python@v7
@@ -201,7 +201,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ env.SOURCE_REF }}
       - uses: actions/download-artifact@v8
