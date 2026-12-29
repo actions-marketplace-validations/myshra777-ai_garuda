@@ -26,7 +26,7 @@ jobs:
       GARUDA_WORKSPACE: stable-docker
       GARUDA_TENANT_ID: 00000000-0000-0000-0000-000000000001
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: 69b995c0ea911b8ee8c4c5f86e099374f207241a
       - name: Wait for exact stable rehearsal archives
