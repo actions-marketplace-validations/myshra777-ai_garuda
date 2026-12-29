@@ -8,13 +8,13 @@ import "fmt"
 const (
 	// Version is the single canonical release version across all Garuda binaries and docs.
 	// Do not edit by hand: run `python3 scripts/sync_docs_from_manifest.py --set vX.Y.Z` (capabilities.json is the source).
-	Version = "v2.0.0"
+	Version = "v2.1.1"
 
 	// SemVer is the bare semantic version string used in MCP serverInfo and OpenAPI specs.
-	SemVer = "2.0.0"
+	SemVer = "2.1.1"
 
 	// ReleaseDate is the canonical release date of Version.
-	ReleaseDate = "2026-12-08"
+	ReleaseDate = "2026-12-24"
 
 	// MCPProtocolVersion is the JSON-RPC 2.0 MCP protocol version negotiated on initialize.
 	MCPProtocolVersion = "2025-06-18"
@@ -35,7 +35,7 @@ const (
 	DashboardEndpointCount = 20
 
 	// MigrationCount is the canonical count of PostgreSQL migration files in migrations/*.sql.
-	MigrationCount = 101
+	MigrationCount = 103
 
 	// PolicyPredicateCount is the canonical count of graph-native YAML policy predicates.
 	PolicyPredicateCount = 9

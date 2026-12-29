@@ -1,6 +1,10 @@
 # Garuda progress over time
 
-**Evidence cutoff: 11 December 2026.** This is a living engineering ledger, not a certification. The cumulative Engine [#195](https://github.com/myshra777-ai/garuda/pull/195) is merged; stable artifact acceptance is separate. [Latest stable download](https://github.com/myshra777-ai/garuda/releases/latest).
+The expanded December research programme evaluated **30 repositories and eight external tools**, with six additional repositories reserved for unseen validation. The AGY-5.1 specialist phase recorded 567 local trials and 90/90 matching normalized graph fingerprints; its per-repository scorecard totals 781,355 entities and 1,309,223 relationships. These are recorded frozen-baseline graph counts, not estimates of accuracy or full analysis coverage. The later repaired candidate achieved 100% F1 on 64 known architecture fixtures and 35/35 known retrieval facts; a fresh matched rematch remains pending.
+
+**Engine v2.0.0 was released on 15 December 2026.** It includes the database-safety and build-provenance merges (#202, #203) and the v2 stabilization repairs (#215–#218). See the [release notes](RELEASE_NOTES.md). Teams and Harness operational acceptance remains separate.
+
+**Evidence cutoff: 11 December 2026.** This is a living engineering ledger, not a certification. The cumulative Engine [#195](https://github.com/myshra777-ai/garuda/pull/195) is merged and shipped in v2.0.0. [Latest stable download](https://github.com/myshra777-ai/garuda/releases/latest).
 
 ![Garuda's engineering progress: historical corpus, rule detection, cross-client verification and release gates](assets/garuda-progress-timeline.svg)
 
@@ -34,7 +38,7 @@ Three distinct research series are tracked: original Claude Code/founder benchma
 | Features | Static code map → contracts, supplied runtime traces, policy lifecycle, portable MCP, expanded JS support | Supported scope, client and language matrix |
 | Correctness | 121/130 → 130/130 on four historical rules; 4/12 → 12/12 Codex architecture cases | Negative controls, parser diagnostics, policy lifecycle and evidence gaps |
 | Metrics | Run 2 → Run 4: +10,023 entities, +33,494 relationships; 593 s → 250 s aggregate laptop indexing, then 228 s confirmation | Matched cold/warm measurements and RSS |
-| Benchmarks | 12 frozen repos, independently labeled calls, controlled architecture cases, specialist fixtures | Larger matched JS tasks and live-model comparisons |
+| Benchmarks | 30 evaluated repos, eight external tools, 64 labeled architecture fixtures; original 12 are a historical subset | Larger matched JS tasks and live-model comparisons |
 | Functionality | Local hooks and dashboard → RC1 native installs on six targets → live portable MCP in Antigravity | Final merged smoke, stable artifact install/upgrade/rollback |
 | Product maturity | Policy isolation, explicit uncertainty, receipts and correction history | Teams scoped identity/trust; Harness durable recovery; stable distribution |
 

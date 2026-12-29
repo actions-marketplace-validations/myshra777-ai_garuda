@@ -38,6 +38,9 @@ type Class struct {
 	LineEnd    int
 	IsExported bool
 	Methods    []Function
+	// FieldTypes holds class-level annotations (`repo: Repo` -> "self.repo":
+	// "Repo") for call resolution, whether or not the class gets an __init__.
+	FieldTypes map[string]string
 }
 
 type CallSite struct {
@@ -59,6 +62,7 @@ type Function struct {
 	Calls      []string
 	CallSites  []CallSite
 	LocalTypes map[string]string // variable name → instantiated class/type name or "call:<fn>"
+	Synthetic  bool              // generated __init__ of a dataclass-like class, not written in source
 }
 
 type Import struct {
@@ -202,6 +206,12 @@ func Parse(src, path, moduleName string) (*Module, error) {
 			if len(stack) > 0 && stack[len(stack)-1].kind == "class" {
 				ci := stack[len(stack)-1].classIdx
 				fn.Receiver = m.Classes[ci].Name
+				// A class that writes its own __init__ replaces the generated one.
+				if fn.Name == "__init__" && len(m.Classes[ci].Methods) > 0 && m.Classes[ci].Methods[0].Synthetic {
+					m.Classes[ci].Methods[0] = fn
+					stack = append(stack, analysisFrame{kind: "def", indent: indent, classIdx: ci, funcIdx: 0})
+					continue
+				}
 				m.Classes[ci].Methods = append(m.Classes[ci].Methods, fn)
 				stack = append(stack, analysisFrame{kind: "def", indent: indent, classIdx: ci, funcIdx: len(m.Classes[ci].Methods) - 1})
 			} else {
@@ -222,21 +232,22 @@ func Parse(src, path, moduleName string) (*Module, error) {
 						if !strings.HasPrefix(fieldName, "self.") && !strings.HasPrefix(fieldName, "cls.") {
 							fieldName = "self." + fieldName
 						}
-						// Store as synthetic __class_fields__ method entry or propagate when methods parse
-						if len(m.Classes[ci].Methods) == 0 {
+						if m.Classes[ci].FieldTypes == nil {
+							m.Classes[ci].FieldTypes = make(map[string]string)
+						}
+						m.Classes[ci].FieldTypes[fieldName] = fieldType
+						// Only dataclass-like classes get a generated __init__; a plain
+						// class with annotations has none, and one that writes its own
+						// keeps that (540 phantom __init__ across a 6,171-file corpus).
+						if len(m.Classes[ci].Methods) == 0 && generatesInit(m.Classes[ci]) {
 							m.Classes[ci].Methods = append(m.Classes[ci].Methods, Function{
 								Name:       "__init__",
 								Receiver:   m.Classes[ci].Name,
 								LineStart:  ln.LineNum,
 								LineEnd:    ln.LineNum,
 								IsExported: false,
-								LocalTypes: map[string]string{fieldName: fieldType},
+								Synthetic:  true,
 							})
-						} else {
-							if m.Classes[ci].Methods[0].LocalTypes == nil {
-								m.Classes[ci].Methods[0].LocalTypes = make(map[string]string)
-							}
-							m.Classes[ci].Methods[0].LocalTypes[fieldName] = fieldType
 						}
 					}
 				}
@@ -354,7 +365,13 @@ func Parse(src, path, moduleName string) (*Module, error) {
 			mod := fm[1]
 			names := []string{}
 			aliases := make(map[string]string)
-			for _, rawSpec := range splitTopLevel(fm[2], ',') {
+			// `from m import (a, b,)` wraps the whole list in parentheses;
+			// splitting at top-level commas first made it one name "a, b,".
+			specList := strings.TrimSpace(fm[2])
+			if strings.HasPrefix(specList, "(") && strings.HasSuffix(specList, ")") {
+				specList = specList[1 : len(specList)-1]
+			}
+			for _, rawSpec := range splitTopLevel(specList, ',') {
 				spec := strings.TrimSpace(rawSpec)
 				spec = strings.Trim(spec, "()")
 				spec = strings.TrimSpace(spec)
@@ -531,9 +548,9 @@ func stripAndClean(src string) []cleanLine {
 	bufferLineNum := 0
 	bufferIndent := 0
 
-	for i, raw := range rawLines {
+	for i := 0; i < len(rawLines); i++ {
 		lineNum := i + 1
-		line := strings.TrimRight(raw, " \t\r")
+		line := strings.TrimRight(rawLines[i], " \t\r")
 
 		if inTripleQuote {
 			idx := strings.Index(line, tripleDelim)
@@ -546,9 +563,33 @@ func stripAndClean(src string) []cleanLine {
 			// call, and losing it left the bracket open, so the rest of the
 			// file was swallowed into one statement.
 			if bracketDepth == 0 {
+				// `""" + PART + """` closes one string and opens the next;
+				// missing the reopen inverted string state for the rest of
+				// the file (Graphify's hooks.py lost its last 23 functions).
+				if _, reopen := openTripleQuote(line[idx+3:]); reopen != "" {
+					inTripleQuote = true
+					tripleDelim = reopen
+				}
 				continue
 			}
 			line = strings.Repeat(" ", bufferIndent) + line[idx+3:]
+		}
+
+		// Python joins a physical line ending in an unescaped backslash with
+		// the one after it. Treating them separately left `def continued \` as
+		// a header without a parameter list, so reDef never matched and the
+		// definition vanished from the graph without any error. A line that
+		// opens a triple-quoted string is left alone: there the backslash sits
+		// inside the string (`_SCRIPT = """\`), and joining would hide the
+		// opening delimiter from the check below and spill the string body
+		// into the code stream (typing.py's `Callable.__doc__ = \`).
+		for i+1 < len(rawLines) && hasLineContinuation(line) {
+			if p, _ := openTripleQuote(line); p >= 0 {
+				break
+			}
+			i++
+			next := strings.TrimSpace(strings.TrimRight(rawLines[i], " \t\r"))
+			line = strings.TrimRight(line[:len(line)-1], " \t") + " " + next
 		}
 
 		// A triple-quoted string that opens after code on the same line
@@ -665,42 +706,140 @@ func openTripleQuote(line string) (int, string) {
 	return -1, ""
 }
 
-func stripComment(line string) string {
-	inSingle, inDouble := false, false
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		if c == '\\' && i+1 < len(line) {
-			i++
+// hasLineContinuation reports whether this physical line ends in a backslash
+// that Python reads as a line join. A backslash inside a comment does not
+// continue the line, and an even run of trailing backslashes is an escaped
+// backslash rather than a continuation.
+func hasLineContinuation(line string) bool {
+	if !strings.HasSuffix(line, `\`) {
+		return false
+	}
+	// If the backslash does not survive comment stripping it sat inside a
+	// comment, where Python does not continue the line.
+	if !strings.HasSuffix(stripComment(line), `\`) {
+		return false
+	}
+	n := 0
+	for j := len(line) - 1; j >= 0 && line[j] == '\\'; j-- {
+		n++
+	}
+	return n%2 == 1
+}
+
+// isFStringQuote reports whether the quote at line[q] opens an f-string, by
+// reading back over the literal's prefix. The prefix must be a complete token:
+// in `elif"x"` the trailing `f` belongs to the keyword, not to a prefix.
+func isFStringQuote(line string, q int) bool {
+	for n := 2; n >= 1; n-- {
+		if q-n < 0 {
 			continue
 		}
+		switch strings.ToLower(line[q-n : q]) {
+		case "f", "fr", "rf":
+		default:
+			continue
+		}
+		return q-n == 0 || !isPyIdentChar(line[q-n-1])
+	}
+	return false
+}
+
+func isPyIdentChar(c byte) bool {
+	return c == '_' || c == '.' ||
+		(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+// skipQuoted returns the index of the last character on this line of the
+// string literal whose opening quote is at line[q], or the last index of the
+// line when the literal does not close here.
+//
+// For f-strings it tracks replacement-field nesting so that PEP 701 strings
+// reusing the outer delimiter — `f"{mapping["("]}"` — are consumed whole.
+// Toggling quote state per character ended that literal at the inner quote,
+// counted its `(` as real code and left the bracket depth open, so every
+// definition after it was swallowed into one statement.
+func skipQuoted(line string, q int, isF bool) int {
+	c := line[q]
+	if end, ok := skipTripleQuoted(line, q); ok {
+		return end
+	}
+	depth := 0 // open replacement fields
+	for j := q + 1; j < len(line); j++ {
 		switch {
-		case c == '\'' && !inDouble:
-			inSingle = !inSingle
-		case c == '"' && !inSingle:
-			inDouble = !inDouble
-		case c == '#' && !inSingle && !inDouble:
+		// Only a quote or another backslash is escaped for the purpose of
+		// finding the literal's end. Consuming the character after every
+		// backslash swallowed the first brace of `rf'...\{{'`, where the
+		// backslash is literal, and left a replacement field open for the
+		// rest of the line (yt_dlp's jsinterp.py lost 10 definitions).
+		case line[j] == '\\' && j+1 < len(line) &&
+			(line[j+1] == '\\' || line[j+1] == '"' || line[j+1] == '\''):
+			j++
+		case isF && line[j] == '{':
+			if depth == 0 && j+1 < len(line) && line[j+1] == '{' {
+				j++ // `{{` is a literal brace
+				continue
+			}
+			depth++
+		case isF && line[j] == '}':
+			if depth > 0 {
+				depth--
+			} else if j+1 < len(line) && line[j+1] == '}' {
+				j++ // `}}` is a literal brace
+			}
+		case isF && depth > 0 && (line[j] == '"' || line[j] == '\''):
+			j = skipQuoted(line, j, isFStringQuote(line, j))
+		case line[j] == c && depth == 0:
+			return j
+		}
+	}
+	return len(line) - 1
+}
+
+func stripComment(line string) string {
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == '\\' && i+1 < len(line):
+			i++
+		case c == '"' || c == '\'':
+			i = skipQuoted(line, i, isFStringQuote(line, i))
+		case c == '#':
 			return line[:i]
 		}
 	}
 	return line
 }
 
-func bracketDelta(line string) int {
-	depth := 0
-	inSingle, inDouble := false, false
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		if c == '\\' && i+1 < len(line) {
-			i++
+// skipTripleQuoted reports whether a triple-quoted string starts at line[i]
+// and returns the index of its last character on this line. Toggling quote
+// state per character read r"""import\(['"]x['"]\)""" as a closed string
+// followed by an unclosed bracket, and the rest of the file was swallowed
+// into one statement: Graphify's 15,593-line extract.py lost every function
+// after line 3,096.
+func skipTripleQuoted(line string, i int) (int, bool) {
+	if i+2 >= len(line) || (line[i] != '"' && line[i] != '\'') || line[i+1] != line[i] || line[i+2] != line[i] {
+		return 0, false
+	}
+	delim := line[i : i+3]
+	for j := i + 3; j+2 < len(line); j++ {
+		if line[j] == '\\' {
+			j++
 			continue
 		}
-		switch {
-		case c == '\'' && !inDouble:
-			inSingle = !inSingle
-		case c == '"' && !inSingle:
-			inDouble = !inDouble
-		case inSingle || inDouble:
-			continue
+		if line[j:j+3] == delim {
+			return j + 2, true
+		}
+	}
+	return len(line) - 1, true
+}
+
+func bracketDelta(line string) int {
+	depth := 0
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == '\\' && i+1 < len(line):
+			i++
+		case c == '"' || c == '\'':
+			i = skipQuoted(line, i, isFStringQuote(line, i))
 		case c == '(' || c == '[' || c == '{':
 			depth++
 		case c == ')' || c == ']' || c == '}':
@@ -1048,4 +1187,30 @@ func resolveRelativePackageTarget(pkgCtx, rel string) string {
 		parts = append(parts, rest)
 	}
 	return strings.Trim(strings.Join(parts, "."), ".")
+}
+
+// generatesInit reports whether Python generates __init__ for the class from
+// its annotated fields: @dataclass and attrs-style decorators, or a
+// NamedTuple base.
+func generatesInit(c Class) bool {
+	for _, d := range c.Decorators {
+		name := d
+		if i := strings.IndexByte(name, '('); i >= 0 {
+			name = name[:i]
+		}
+		switch name {
+		case "dataclass", "dataclasses.dataclass", "attr.s", "attr.attrs", "attr.define", "attr.frozen", "attr.mutable",
+			"attrs.define", "attrs.frozen", "attrs.mutable", "define", "frozen", "mutable":
+			return true
+		}
+	}
+	for _, b := range c.Bases {
+		if i := strings.IndexByte(b, '['); i >= 0 {
+			b = b[:i]
+		}
+		if b == "NamedTuple" || b == "typing.NamedTuple" {
+			return true
+		}
+	}
+	return false
 }

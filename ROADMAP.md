@@ -6,20 +6,22 @@ This roadmap describes direction and acceptance gates, not contractual delivery 
 
 | Track | Status | Direction |
 |---|---|---|
-| Engine | Available | Strengthen graph fidelity, coverage-aware policy checks, reproducibility, contracts, runtime reconciliation and local integrations |
+| Engine | Available | Strengthen graph fidelity, coverage-aware policy checks, reproducibility, contracts, runtime reconciliation, business-logic candidate review and local integrations |
 | Teams | Early access | Ownership, cross-repository impact, approvals, tenant isolation and evidence governance |
 | Cloud Intelligence | AWS MVP / early access | Validate IaC, IAM, bounded code-to-cloud impact and drift; expand providers only after evidence supports it |
 | Harness | Development | Bounded execution, recovery, role separation, portable manifests and live-provider acceptance |
-| Knowledge Base | Planned | Separately offered, permission-aware institutional memory integrated with Teams and Harness |
+| Knowledge Base | Planned | Separate approval-based subscription: permission-aware, event-driven and self-maintaining institutional memory integrated with Teams and Harness |
 | Enterprise | Planned | Identity federation, granular access, retention, deployment options and operational assurance |
 
 ## Engineering progress and publication gates
+
+The current source includes the merged database-safety and build-provenance work (#202/#203). This does not close full release acceptance. Business-logic semantic verification, evidence-backed source attribution and scoped reconciliation require explicit acceptance before broader claims.
 
 ![Current engineering progress](assets/garuda-evidence-dec11.svg)
 
 ![Platform boundaries](assets/garuda-platform-dec11.svg)
 
-[Progress timeline](GARUDA_PROGRESS.md) tracks six dimensions. AGY discovery and six remediation waves have recorded laboratory results, and the cumulative Engine PR #195 is merged. Next gates: candidate freeze, matched competitive rematch, unseen validation, integrated acceptance and stable artifact publication. Evidence consolidation and claim review accompany these gates. [December update](docs/benchmarks/DECEMBER_2026_UPDATE.md). These are sequencing gates, not delivery dates.
+[Progress timeline](GARUDA_PROGRESS.md) tracks six dimensions. AGY discovery and six remediation waves have recorded laboratory results, and the cumulative Engine PR #195 is merged. Engine v2.0.0 is published. Next research and commercial gates: matched competitive rematch, unseen validation and integrated acceptance. Evidence consolidation and claim review accompany these gates. [December update](docs/benchmarks/DECEMBER_2026_UPDATE.md). These are sequencing gates, not delivery dates.
 
 ## Horizon 1 — Trustworthy foundation
 

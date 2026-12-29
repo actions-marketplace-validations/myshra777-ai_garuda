@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/myshra777-ai/garuda/internal/store"
+	"github.com/myshra777-ai/garuda/internal/testsafety"
 	"github.com/myshra777-ai/garuda/internal/version"
 )
 
@@ -142,7 +143,9 @@ func TestAll60RegisteredTools_PositiveAndNegativeBehavior(t *testing.T) {
 
 	srv := &MCPServer{clientName: "behavioral-test-suite"}
 	if dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL")); dbURL != "" {
-		if pgStore, err := store.NewPostgresStore(dbURL); err == nil {
+		if err := testsafety.RequireDisposableDatabase(dbURL); err != nil {
+			t.Logf("skipping optional DB-backed setup: %v", err)
+		} else if pgStore, err := store.NewPostgresStore(dbURL); err == nil {
 			srv.store = pgStore
 			defer pgStore.Close()
 		}
@@ -154,6 +157,20 @@ func TestAll60RegisteredTools_PositiveAndNegativeBehavior(t *testing.T) {
 		t.Run("Positive_"+tc.name, func(t *testing.T) {
 			_ = os.Unsetenv("GARUDA_MCP_READ_ONLY")
 			resp, payload := callToolJSON(t, srv, tc.name, tc.positiveArgs)
+			if tc.name == "garuda.talon_pre_edit" && srv.safePool() == nil {
+				if resp.Error == nil || payload != nil {
+					t.Fatal("pre-edit without indexed evidence must return a protocol error")
+				}
+				return
+			}
+			if tc.name == "garuda.docs_graph" && srv.safePool() == nil {
+				// Knowledge views report an unavailable database explicitly
+				// rather than an empty graph (G1.2).
+				if resp.Error == nil || payload != nil {
+					t.Fatal("docs_graph without a database must return a protocol error")
+				}
+				return
+			}
 			if resp.Error != nil {
 				t.Fatalf("positive call to %s returned protocol error: %+v", tc.name, resp.Error)
 			}
@@ -238,21 +255,24 @@ func TestNewTools_TenantIsolation_ReadOnly_HumanApproval_ReceiptHandling(t *test
 		"garuda.preflight_bundle",
 	}
 
+	// Send each tool only the arguments it accepts; unknown arguments are rejected.
+	argsFor := func(toolName, tenant string) map[string]interface{} {
+		args := map[string]interface{}{
+			"tenant_id": tenant,
+			"workspace": "isolated-tenant-ws",
+			"name":      "Engine",
+			"target":    "Engine",
+			"claim_id":  "claim-1",
+		}
+		unknown, _ := unknownToolArgs(toolName, args)
+		for _, k := range unknown {
+			delete(args, k)
+		}
+		return args
+	}
 	for _, toolName := range newTools {
-		_, payA := callToolJSON(t, srv, toolName, map[string]interface{}{
-			"tenant_id": tenantA,
-			"workspace": "isolated-tenant-ws",
-			"name":      "Engine",
-			"target":    "Engine",
-			"claim_id":  "claim-1",
-		})
-		_, payB := callToolJSON(t, srv, toolName, map[string]interface{}{
-			"tenant_id": tenantB,
-			"workspace": "isolated-tenant-ws",
-			"name":      "Engine",
-			"target":    "Engine",
-			"claim_id":  "claim-1",
-		})
+		_, payA := callToolJSON(t, srv, toolName, argsFor(toolName, tenantA))
+		_, payB := callToolJSON(t, srv, toolName, argsFor(toolName, tenantB))
 		if payA["tenant_id"] != tenantA {
 			t.Errorf("%s: expected tenant_id=%s for Tenant A, got %v", toolName, tenantA, payA["tenant_id"])
 		}
@@ -330,7 +350,9 @@ func TestEndToEndAgentContinuityWorkflow_TaskHandoffResumeAndBriefing(t *testing
 
 	srv := &MCPServer{clientName: "continuity-agent-alpha"}
 	if dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL")); dbURL != "" {
-		if pgStore, err := store.NewPostgresStore(dbURL); err == nil {
+		if err := testsafety.RequireDisposableDatabase(dbURL); err != nil {
+			t.Logf("skipping optional DB-backed setup: %v", err)
+		} else if pgStore, err := store.NewPostgresStore(dbURL); err == nil {
 			srv.store = pgStore
 			defer pgStore.Close()
 		}
@@ -365,10 +387,15 @@ func TestEndToEndAgentContinuityWorkflow_TaskHandoffResumeAndBriefing(t *testing
 	}
 
 	// Step 3: Docs & Rules Graph reports explicit graph_source_mode and 4 tiers
-	_, dgPay := callToolJSON(t, srv, "garuda.docs_graph", map[string]interface{}{
+	dgResp, dgPay := callToolJSON(t, srv, "garuda.docs_graph", map[string]interface{}{
 		"workspace": "default",
 	})
-	if _, ok := dgPay["graph_source_mode"].(string); !ok {
+	if srv.safePool() == nil {
+		// Without a database the knowledge graph is reported as unavailable (G1.2).
+		if dgResp.Error == nil {
+			t.Errorf("expected an explicit error from garuda.docs_graph without a database, got %v", dgPay)
+		}
+	} else if _, ok := dgPay["graph_source_mode"].(string); !ok {
 		t.Errorf("expected graph_source_mode in garuda.docs_graph payload, got %v", dgPay)
 	}
 }

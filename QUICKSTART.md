@@ -1,24 +1,50 @@
-# 🦅 Garuda Quickstart: Your First 3 Rules in 10 Minutes
+# Check your first change with Garuda
 
-This guide covers the available open-source Engine. Teams and Harness have separate availability boundaries; the proposed institutional-memory connectors are roadmap work, not prerequisites for this guide. See [editions](docs/EDITIONS.md) and [roadmap](ROADMAP.md).
+**Find out whether an edit breaks a team rule before you merge it.** Use the free, open-source Engine to set up rules, check a change and review the result.
 
-Garuda governs autonomous coding agents (Claude Code, Cursor, OpenAI Codex, Windsurf) and CI/CD pipelines using **compiler-grade AST call graphs**, an **Auto-Synthesized Base Rulebook**, **weighted multi-team formula disambiguation (`0.0–1.0`)**, and an **RFC 6962 SHA-256 Merkle ledger**.
-
----
+- **Just exploring?** Run the payment demo below. It shows what a problem looks like and how to fix it.
+- **Checking your own code?** [Install Garuda](INSTALL.md) with its database, then skip to [setting up rules](#set-up-your-first-rules). Review the reported violations and any gaps in coverage before deciding to merge.
 
 ## Before you begin
 
-Use the [latest published stable artifact](https://github.com/myshra777-ai/garuda/releases/latest) for a release-backed setup. The December development changes are documented [separately](docs/benchmarks/DECEMBER_2026_UPDATE.md). Confirm your version with `garuda --version`, review applicable rules, and do not interpret partial evidence as approval. For an existing workspace, back up and rehearse upgrades before enforcing changes.
+Run `garuda --version` to confirm your [installed release](https://github.com/myshra777-ai/garuda/releases/latest). If you’re upgrading an existing workspace, back it up and test the upgrade first.
 
-![Garuda workflow and product boundaries](assets/garuda-platform-dec11.svg)
+## Try the payment demo
 
-## ⚡ Try It in 60 Seconds (Zero Setup Demo)
+### Interactive walkthrough
 
-Want to see what Garuda is built to catch, on a 200-line sample fintech microservice, before configuring anything? The demo needs no database.
+Open [the standalone HTML](packaging/npm/lib/demo.html) from a local checkout in a modern browser. Or run the launcher from the repository root with Node.js 18+.
 
 ```bash
-./bin/garuda demo          # Windows: .\bin\garuda.exe demo
+node packaging/npm/bin/garuda.js demo --offline --web --no-open
 ```
+
+Open the printed file URL in your browser.
+
+1. Trace the proposed write and compare it with the repository route.
+2. Run the sample rule, apply the suggested change and check it again.
+3. Verify the local SHA-256 chain. Change the first record, observe the mismatch, then restore it.
+4. Save and download the demo checkpoint. Open it in a new tour to resume as a simulated reviewer.
+
+The page runs locally with no server, API keys or database. Its one rule compares two preset calls. The hash chain illustrates consistency only. It is unsigned, has no independent trust anchor and cannot replace an Engine receipt. The demo JSON works only in this walkthrough. No assistant is contacted and no project files are edited.
+
+### npm and terminal modes
+
+With the v2.1.1 launcher, `npx garuda-guard demo` opens the tour in an interactive terminal. It tries to measure the generated Go project when Go is installed. The first measured run downloads and verifies the Engine archive. Use `--offline` to skip this download. npm itself may need a network connection to obtain the package.
+
+| Launcher arguments after `demo` | Result |
+|---|---|
+| `--offline` | Built-in exercise only, no Engine download or Go requirement |
+| `--no-open` | Print the temporary HTML file URL without launching a browser |
+| `--web` | Generate the tour even when output is redirected or CI is set |
+| `--terminal` | Run the existing native demo |
+| `--json` | Preserve the Engine JSON report |
+
+Combine the first three options as needed. By default, redirected output and CI keep the terminal behavior. Delete the printed temporary tour directory after use. The dashboard does not need a background process.
+
+### Native terminal demo
+
+Use `./bin/garuda demo` on macOS or Linux, or `.\bin\garuda.exe demo` on Windows. The native command requires Go for analysis.
 
 This spins up `acme-pay` (4 Go files, ~200 lines) with 3 intentional violations:
 1. **`[CRITICAL]` Direct `database/sql` bypass in Payment Handler** (`internal/payment/checkout.go:5`)
@@ -28,6 +54,8 @@ This spins up `acme-pay` (4 Go files, ~200 lines) with 3 intentional violations:
 The demo writes this sample, runs the real Garuda Go analyzer on it (the entity and relationship counts and the timing are measured, and analyzing Go code needs a Go toolchain), and lists the three planted problems with the repair instructions an agent would receive. It does not evaluate policies or seal a Merkle receipt: those need a database. Finish [INSTALL.md](INSTALL.md), then use the steps below to see real checks.
 
 ---
+
+<a id="set-up-your-first-rules"></a>
 
 ## 🚀 Your First 3 Rules in 10 Minutes (The Happy Path)
 
@@ -54,7 +82,7 @@ What just happened:
 Start the Garuda Gateway (or run `./setup.sh` which starts it automatically) and open **`http://localhost:8080/dashboard`**:
 
 1. Navigate to **Surface `04 — Docs & Rules Graph`** → click tab **`02 · Base Rulebook Studio`**.
-2. Inspect the reverse-engineered layer boundaries, **Surface Criticality Tiers (`SEVERE / HIGH / MEDIUM / LOW`)**, and **Multi-Team Formula Weights (`0.0–1.0`)**.
+2. Inspect the reverse-engineered layer boundaries, **Surface Criticality Tiers (`SEVERE / HIGH / MEDIUM / LOW`)**, and **Multi-Team Formula Weights (`0.0–1.0`)** where available; verify candidate symbols and actual business definitions before adopting generated rules.
 3. Edit the Markdown directly in the studio if needed.
 
 ### Step 3: Approve & Seal Your Base Rulebook — *2 mins*
@@ -147,9 +175,9 @@ Rulebooks are first-class policy artifacts that live in Git alongside your code:
 
 ---
 
-## 🏢 Multi-Repo & Monorepo Support
+## 🏢 Monorepo setup (one repository per workspace)
 
-For monorepos with 10+ microservices (`services/payments`, `services/orders`, `packages/core`), run:
+An Engine workspace holds one repository. Cross-repository analysis across an organization is part of [Garuda Teams](docs/PAID_TIERS_AND_CAPABILITIES.md). For a single monorepo with 10+ microservices (`services/payments`, `services/orders`, `packages/core`), run:
 
 ```bash
 ./bin/garuda monorepo init .

@@ -1,7 +1,7 @@
 ---
 name: architecture-review
 description: "Use when asked to review a repository's architecture, check whether code follows documented layer or service boundaries, audit package coupling, or test ADR and AGENTS.md compliance. Garuda indexes the code into a call and import graph, extracts the rules written in ADRs, specs and agent instruction files, and evaluates them with declarative YAML policies. Every finding cites the file and line behind it, labels whether the match was exact or only keyword-based, and lists contradictions between documented intent and actual code. It reports only what the code graph supports, labels any match that is not exact, and separates confirmed violations from advisory observations so reviewers can trust what they read. Read-only by default."
-version: "2.0.0"
+version: "2.1.1"
 license: "Apache-2.0"
 read_only_default: true
 ---
@@ -35,12 +35,14 @@ garuda summary && garuda check . --policy policies --json
 
 ## 4. Decision & Epistemic Rules
 - **Epistemic States**: Always distinguish `SUPPORTED` (backed by compiler/AST + runtime evidence where required), `UNVERIFIED` (statically extracted, awaiting runtime trace), and `CONTRADICTED` (violates ADR, policy, or static boundary).
-- **Governance Verdicts**: `ALLOW` (proceed), `WARN` (proceed with note), `REVIEW` (requires human architectural review), `BLOCK` (halt and remediate net-new violation), `INCONCLUSIVE` (0 entities matched policy scope; never treat as vacuous `ALLOW`).
+- **Governance Verdicts**: `ALLOW` (configured gate passed within measured scope), `WARN` (review warning and evidence coverage), `REVIEW` (requires human architectural review), `BLOCK` (halt and remediate net-new violation), `INCONCLUSIVE` (0 entities matched policy scope; never treat as vacuous `ALLOW`).
 
 ## 5. Output Contract
 Format every report using this six-part structure:
 `Finding -> Evidence (file:line & match_method) -> Affected Components (callers & tier) -> Policy / ADR -> Confidence / Status -> Recommended Action`
 
 ## 6. Safety & Limitations
-- **Read-Only by Default**: Public installations run with `GARUDA_MCP_READ_ONLY=true`. Never invoke mutating tools (`garuda.approve_base_rulebook`, `garuda.decide_logic_variant`, `garuda.reconcile_data_audit`) without explicit human authorization (`GARUDA_MCP_APPROVER`).
+- **Read-only review**: Verify the actual server is configured with `GARUDA_MCP_READ_ONLY=true` for read-only workflows; do not assume all installations are read-only. Never invoke mutating tools (`garuda.approve_base_rulebook`, `garuda.decide_logic_variant`, `garuda.reconcile_data_audit`) without explicit human authorization and the applicable server approval controls (`GARUDA_MCP_APPROVER` where required). Never bypass a configured gate.
 - **Scope Qualification**: RFC 6962 Merkle proofs (`H_leaf = SHA256(0x00 || data)`) establish tamper-evident integrity and inclusion of recorded governance evaluations; they do not replace unit, integration, or dynamic security testing.
+
+- **Evidence freshness**: Record source revision, build context, workspace scope and coverage. A clean result is not proof of complete analysis, financial correctness or production behavior. Preserve unknowns and follow human/CI approval requirements.

@@ -1,5 +1,7 @@
 # Garuda Evidence & Verification Summary
 
+**Reading this historical evidence:** For the latest scoped development results, see [December engineering update](docs/benchmarks/DECEMBER_2026_UPDATE.md). The expanded December research programme evaluated **30 repositories and eight external tools**, with six additional repositories reserved for unseen validation. The AGY-5.1 specialist phase recorded 567 local trials and 90/90 matching normalized graph fingerprints; its per-repository scorecard totals 781,355 entities and 1,309,223 relationships. These are recorded frozen-baseline graph counts, not estimates of accuracy or full analysis coverage. The later repaired candidate achieved 100% F1 on 64 known architecture fixtures and 35/35 known retrieval facts; a fresh matched rematch remains pending. Historical fixture and workspace snapshots below retain their own scope.
+
 > December 11 update: [measured development candidate and merged source](docs/benchmarks/DECEMBER_2026_UPDATE.md), [research record](docs/benchmarks/RESEARCH_RECORD.md), [growth ledger](docs/benchmarks/GROWTH.md), and [public Phase Eight corpus](docs/benchmarks/phase-eight-engine/README.md). Earlier evidence below remains historical; candidate metrics are not released artifact claims.
 
 ![Engineering evidence](assets/garuda-evidence-dec11.svg)

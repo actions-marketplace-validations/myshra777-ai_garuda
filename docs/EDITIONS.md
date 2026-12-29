@@ -1,12 +1,14 @@
 # Garuda editions and availability
 
+Platform scope: software, business logic, infrastructure, knowledge, organizational governance and bounded agent execution. Engine's local business-logic review and Talon are open source; Teams and Harness remain separate commercial candidates. The Knowledge Base is a planned, approval-based separate subscription.
+
 Garuda Engine is free forever under Apache-2.0. Commercial products extend the Engine; they do not replace its open-source capabilities.
 
 [Stable Engine](https://github.com/myshra777-ai/garuda/releases/latest) · [Release history](https://github.com/myshra777-ai/garuda/releases) · [Research record](benchmarks/RESEARCH_RECORD.md) · [Progress timeline](../GARUDA_PROGRESS.md)
 
 | Edition | Availability | Purpose |
 |---|---|---|
-| Engine | Released; historical RC1 evidence available | Local software intelligence and change control |
+| Engine | Released: v2.1.1 (24 December 2026) | Local software intelligence and change control |
 | Teams | Paid design-partner track; acceptance pending | Shared organizational governance |
 | Cloud Intelligence | Intended paid Teams module; AWS static MVP | Code-to-cloud impact and drift |
 | Harness | Paid development candidate | Bounded AI-agent execution |
@@ -17,7 +19,7 @@ Garuda Engine is free forever under Apache-2.0. Commercial products extend the E
 
 ## Free Engine
 
-Local graph analysis for Go, Python and TypeScript; Java beta. Expanded pure/mixed JavaScript support, local document retrieval and incremental indexing improvements are in the merged development source; verify availability in your installed release. Blast radius, 60 MCP tools (47 read-only, 13 mutating), 6 skills, local Talon and rulebook checks, local PR briefs, contract intelligence, supplied OTel reconciliation, local dashboard and detailed summary PDF, local Merkle receipts, CLI and GitHub Action. No subscription required for open-source functionality. Use required CI gates for merge enforcement. A receipt does not prove completeness.
+Local graph analysis for Go, Python, TypeScript and JavaScript; Java beta. This includes pure and mixed JavaScript, local repository document retrieval, incremental indexing and analysis of every supported language present in a repository. Blast radius, 60 MCP tools (47 read-only, 13 mutating), 6 skills, local Talon and rulebook checks, local PR briefs, contract intelligence, supplied OTel reconciliation, local dashboard and detailed summary PDF, local Merkle receipts, CLI and GitHub Action. No subscription required for open-source functionality. Use required CI gates for merge enforcement. A receipt does not prove completeness.
 
 ## Paid commercial tracks
 

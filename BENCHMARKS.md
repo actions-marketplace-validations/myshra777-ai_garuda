@@ -1,5 +1,7 @@
 # Garuda — Architecture, Agent Continuity, Distribution & Three-Tier Benchmark Report
 
+Current reference: [December engineering update](docs/benchmarks/DECEMBER_2026_UPDATE.md). The expanded December research programme evaluated **30 repositories and eight external tools**, with six additional repositories reserved for unseen validation. The AGY-5.1 specialist phase recorded 567 local trials and 90/90 matching normalized graph fingerprints; its per-repository scorecard totals 781,355 entities and 1,309,223 relationships. These are recorded frozen-baseline graph counts, not estimates of accuracy or full analysis coverage. The later repaired candidate achieved 100% F1 on 64 known architecture fixtures and 35/35 known retrieval facts; a fresh matched rematch remains pending. Historical fixture and workspace snapshots below retain their own scope.
+
 > Current December research: [detailed research record](docs/benchmarks/RESEARCH_RECORD.md) · [growth charts](docs/benchmarks/GROWTH.md) · [competitor results and planned tests](docs/benchmarks/COMPETITOR_REGISTER.md) · [RC1 corpus evidence](docs/benchmarks/phase-eight-engine/README.md). The following older report is retained as historical evidence; its scores are not current release acceptance.
 
 > Benchmark figures and the release-blocker matrix below were recorded on the `v1.9.9` line. Later releases changed installers, documentation, packaging, CI and the shape of `check --json` output, not the analyzers (see [`CHANGELOG.md`](CHANGELOG.md)).

@@ -4,9 +4,92 @@ Each Garuda release records user-visible capability boundaries, changes, verific
 
 ---
 
-## Development after v1.9.16 (not a stable release entry)
+## v2.1.1 — 2026-12-24 (Python and JavaScript accuracy, reproducible fingerprints, stricter MCP arguments)
 
-[Garuda progress over time](../GARUDA_PROGRESS.md) documents RC1, subsequent research and merged AGY changes. The December 11 cumulative [#195](https://github.com/myshra777-ai/garuda/pull/195) source update is merged, with four successful PR workflows. It includes extraction, local knowledge retrieval, incremental indexing, policy and continuity improvements. This is not a new stable release entry. See [dated engineering evidence](benchmarks/DECEMBER_2026_UPDATE.md) and the [latest published stable artifact](https://github.com/myshra777-ai/garuda/releases/latest).
+The full notes are in [RELEASE_NOTES.md](../RELEASE_NOTES.md); the changes are listed in the [changelog](../CHANGELOG.md).
+
+### 1. What was broken
+- **Silent Python code loss.** Five parser defects dropped every definition after a construct the line scanner mis-read, with no diagnostic. On Graphify @ `10e7522`, v2.1.0 found 2,720 of 3,020 functions.
+- **Misattributed Go calls.** Calls in package-level initializers were dropped or credited to the wrong function.
+- **Unreproducible evidence.** Fingerprints depended on the checkout path, and a shared TS/JS parse cache could serve a module produced by the other parser.
+- **Silent MCP arguments.** Unknown arguments were ignored, turning a lookup into an unfiltered dump.
+
+### 2. What changed
+- Python parser fixes (#254, #257, #260); Go call attribution (#242); location-independent fingerprints (#240); parser-backend cache keys (#261); unknown-argument rejection (#241).
+
+### 3. What new capability was introduced
+- Opt-in MCP core toolset with a schema budget gate (#243).
+- Agent handoff script (#256, #258).
+- Offline guided tour in the npm launcher (#249).
+
+### 4. Verification and release status
+- Graphify @ `10e7522`, compared with CPython's `ast`: 3,020/3,020 functions; production callers of `extractors.base._make_id` 222/222 (v2.1.0: 181).
+- A 6,896-file stdlib and site-packages differential run for #257/#260 showed no regressed file.
+- The 20-fixture truth suite is unchanged (entity P/R 100/100, relationship P/R 94.6/100).
+- The release check runs in CI on the release pull request.
+
+## v2.1.0 — 2026-12-16 (every language in a repository, Talon beyond Go, test-file evidence, release check in CI)
+
+The full notes are in [RELEASE_NOTES.md](../RELEASE_NOTES.md); the changes are listed in the [changelog](../CHANGELOG.md).
+
+### 1. What was broken
+- **One language per repository.** v2.0.0 analysed only the first language detected at the repository root, so a Go repository's TypeScript and Python files were coverage gaps.
+- **Talon on repositories without Go.** Talon could not publish a graph for TypeScript, Python or Java repositories, so every guard there returned BLOCK.
+- **Inconsistent language values.** Go entity rows were written with an empty language on full saves.
+
+### 2. What changed
+- Multi-language detection and merging (#223).
+- A language-neutral source digest (#224).
+- One rule for the stored entity language (#231).
+
+### 3. What new capability was introduced
+- Static test-file evidence in guard, check and the PR brief (#226, #233).
+- CI test-evidence receipts (#227).
+- The release check in CI (#230).
+
+### 4. Verification and release status
+- The release check ran in CI on the release pull request.
+- **Frozen-corpus A/B** (12 repositories, v2.0.0 vs main):
+  - fingerprints are identical wherever no language was added;
+  - main is deterministic, 3/3 runs;
+  - no entity or distinct relationship was lost.
+
+## v2.0.0 — 2026-12-14 (GitHub publication) (JavaScript support, incremental analysis, integrity repairs, repository knowledge)
+
+The signed/tagged distribution retains its declared release metadata date of 2026-12-15; GitHub published the release on 2026-12-14 at 16:25 UTC. This is the first stable Engine release since v1.9.16. It replaces the [v2.0.0-rc.1](https://github.com/myshra777-ai/garuda/releases/tag/v2.0.0-rc.1) prerelease. The full notes are in [RELEASE_NOTES.md](../RELEASE_NOTES.md), and the changes are listed in the [changelog](../CHANGELOG.md#v200---2026-12-14--javascript-support-incremental-analysis-integrity-repairs-repository-knowledge).
+
+### 1. What was broken
+- **Stale ALLOW.** A policy or graph change made during a write-mode evaluation could produce a stale ALLOW and seal a ledger entry for an invalid decision. This was found by the G2 boundary fixtures.
+- **Ledger genesis conflict.** Two concurrent first appends to a new Merkle ledger could collide on the genesis root.
+- **Ungated store tests.** Four legacy store tests were never run by CI.
+- **Unverified release parser.** The static (no-cgo) release parser had no evidence for type-only TypeScript imports.
+
+### 2. What changed
+- **Evaluation and publication.** Write-mode evaluation pins the selected policy and rechecks sources and evidence before staging and before commit. It seals the registry, the root, the leaves and the evaluation rows in one transaction (#215).
+- **Genesis root.** It is written with `ON CONFLICT DO NOTHING` and re-read `FOR UPDATE` (#215).
+- **Store tests.** The legacy store tests run against disposable databases, and a native Windows and macOS acceptance workflow was added (#216).
+- **Analysis and tooling.**
+  - Type-only imports are handled in the no-cgo parser (#217).
+  - Offline Go dependency resolution (#194).
+  - Policy scope and fixture-path corrections (#188, #193).
+  - Test-database safety (#202, #205, #207).
+
+### 3. New capability
+- JavaScript analysis (#190).
+- Repository documentation knowledge with token-bounded retrieval (#197).
+- Incremental analysis and caching (#198, #200).
+- Continuity Envelope validation (#199).
+- Portable MCP tool naming (#186).
+- Per-workspace policy registry.
+
+### 4. Verification and release status
+- **Strict release evaluation, `v1.9.16...d1efaaa`.**
+  - Run on six targets, in the shipped `CGO_ENABLED=0` configuration.
+  - Every target returned REVIEW, with 0 net-new violations and 13 of 13 policies ALLOW.
+  - Coverage was PARTIAL: 126 of 379 changed files analysed.
+- **Expected-test check.** 212 of 212 tests passed.
+- **Upgrade from the v1.9.16 schema.** Clean, and a second run was clean too.
+- **Limits.** Talon does not index test files (#208). SQL and shell files are not analysed. Engine workspaces hold one repository; cross-repository analysis is a Garuda Teams capability.
 
 ## v1.9.16 — 2026-12-04 (P5 Contract Intelligence, P7 Runtime OTel Reconciliation, 60 MCP Tools & Truth Sync)
 

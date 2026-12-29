@@ -6,6 +6,7 @@ package policy
 import (
 	"context"
 	"fmt"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -83,13 +84,13 @@ func nonTestWhere(fileCol, pkgCol, rootArg string, includeTests bool) string {
 	)
 }
 
-func (e *Evaluator) workspaceRoot(ctx context.Context, tenantID, workspaceID uuid.UUID) string {
+func (e *Evaluator) workspaceRoot(ctx context.Context, tenantID, workspaceID uuid.UUID) (string, error) {
 	qDB := e.querier()
 	if qDB == nil || workspaceID == uuid.Nil {
-		return ""
+		return "", nil
 	}
 	var lo, hi, configured, repoURL string
-	_ = qDB.QueryRow(ctx, `
+	err := qDB.QueryRow(ctx, `
 		SELECT COALESCE(MIN(file_path), ''), COALESCE(MAX(file_path), ''),
 		       COALESCE((SELECT root_path FROM workspaces WHERE tenant_id = $1 AND id = $2), ''),
 		       COALESCE((SELECT url FROM repositories WHERE workspace_id = $2 ORDER BY updated_at DESC NULLS LAST LIMIT 1), '')
@@ -97,6 +98,9 @@ func (e *Evaluator) workspaceRoot(ctx context.Context, tenantID, workspaceID uui
 		WHERE tenant_id = $1 AND workspace_id = $2 AND kind != 'external'
 		  AND file_path LIKE '/%'
 	`, tenantID, workspaceID).Scan(&lo, &hi, &configured, &repoURL)
+	if err != nil {
+		return "", fmt.Errorf("resolve policy workspace root: %w", err)
+	}
 	root := commonDirPrefix(lo, hi)
 	for _, candidate := range []string{
 		configured,
@@ -109,7 +113,7 @@ func (e *Evaluator) workspaceRoot(ctx context.Context, tenantID, workspaceID uui
 			break
 		}
 	}
-	return root
+	return root, nil
 }
 
 func commonDirPrefix(a, b string) string {
@@ -122,7 +126,7 @@ func commonDirPrefix(a, b string) string {
 	}
 	prefix := a[:n]
 	if n == len(a) && n == len(b) {
-		prefix = filepath.Dir(a)
+		prefix = path.Dir(a) // entity file paths are slash-separated (see the LIKE '/%' filter)
 	} else if i := strings.LastIndex(prefix, "/"); i >= 0 {
 		prefix = prefix[:i]
 	} else {
@@ -144,17 +148,20 @@ func (e *Evaluator) countInScopeEntities(
 	tenantID, workspaceID uuid.UUID,
 	subjectID string,
 	includeFixtures bool,
-) int {
+) (int, error) {
 	qDB := e.querier()
 	if qDB == nil || workspaceID == uuid.Nil {
-		return 0
+		return 0, nil
 	}
 	// If caller explicitly targeted a fixture symbol (e.g. HandleCheckout), allow fixture scope
 	if strings.EqualFold(strings.TrimSpace(subjectID), "HandleCheckout") {
 		includeFixtures = true
 	}
 
-	root := e.workspaceRoot(ctx, tenantID, workspaceID)
+	root, err := e.workspaceRoot(ctx, tenantID, workspaceID)
+	if err != nil {
+		return 0, err
+	}
 	q := `
 		SELECT COUNT(*)::int
 		FROM entities e
@@ -202,8 +209,10 @@ func (e *Evaluator) countInScopeEntities(
 	}
 
 	var count int
-	_ = qDB.QueryRow(ctx, q, args...).Scan(&count)
-	return count
+	if err := qDB.QueryRow(ctx, q, args...).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count entities in policy scope: %w", err)
+	}
+	return count, nil
 }
 
 // Evaluate runs one policy against a workspace without diff-scoping.
@@ -230,7 +239,10 @@ func (e *Evaluator) EvaluateWithScope(
 		strings.EqualFold(strings.TrimSpace(subjectID), "HandleCheckout") ||
 		strings.Contains(strings.ToLower(subjectID), "fixture")
 
-	scopedCount := e.countInScopeEntities(ctx, p, tenantID, workspaceID, subjectID, includeFixtures)
+	scopedCount, err := e.countInScopeEntities(ctx, p, tenantID, workspaceID, subjectID, includeFixtures)
+	if err != nil {
+		return nil, err
+	}
 
 	ev := &Evaluation{
 		ID:                uuid.New(),
@@ -448,7 +460,10 @@ func (e *Evaluator) evalEntityExists(
 		}
 	}
 
-	root := e.workspaceRoot(ctx, tenantID, workspaceID)
+	root, err := e.workspaceRoot(ctx, tenantID, workspaceID)
+	if err != nil {
+		return false, Evidence{}, err
+	}
 	q := `
 		SELECT id, name, kind, COALESCE(package, ''), COALESCE(file_path, '')
 		FROM entities
@@ -496,11 +511,14 @@ func (e *Evaluator) evalEntityExists(
 		var id uuid.UUID
 		var name, kind, pkg, file string
 		if err := rows.Scan(&id, &name, &kind, &pkg, &file); err != nil {
-			continue
+			return false, Evidence{}, fmt.Errorf("decode policy evidence: %w", err)
 		}
 		ev.EntityIDs = append(ev.EntityIDs, id)
 		ev.ReasoningNotes = append(ev.ReasoningNotes,
 			fmt.Sprintf("entity %s.%s (%s) at %s", pkg, name, kind, file))
+	}
+	if err := rows.Err(); err != nil {
+		return false, Evidence{}, fmt.Errorf("iterate policy evidence: %w", err)
 	}
 
 	if len(ev.EntityIDs) == 0 {
@@ -520,7 +538,10 @@ func (e *Evaluator) evalClaimExists(
 	toPat := paramString(pred.Params, "to_name_pattern")
 	limit := paramInt(pred.Params, "limit", 25)
 
-	root := e.workspaceRoot(ctx, tenantID, workspaceID)
+	root, err := e.workspaceRoot(ctx, tenantID, workspaceID)
+	if err != nil {
+		return false, Evidence{}, err
+	}
 	includeTests := strings.EqualFold(paramString(pred.Params, "include_tests"), "true")
 	q := `
 		SELECT c.id, c.from_entity_id, c.to_entity_id,
@@ -555,7 +576,10 @@ func (e *Evaluator) evalClaimExists(
 		if _, err := regexp.Compile(fromPat); err != nil {
 			return false, Evidence{}, fmt.Errorf("invalid from_name_pattern: %w", err)
 		}
-		q += fmt.Sprintf(" AND e1.name ~ $%d", argPos)
+		// Entities store the short name and the package apart ("Errorf",
+		// "fmt"), so match either the short name or the package-qualified
+		// name ("fmt.Errorf"), as the documented examples are written.
+		q += fmt.Sprintf(" AND (e1.name ~ $%d OR (COALESCE(e1.package, '') || '.' || e1.name) ~ $%d)", argPos, argPos)
 		args = append(args, fromPat)
 		argPos++
 	}
@@ -563,7 +587,7 @@ func (e *Evaluator) evalClaimExists(
 		if _, err := regexp.Compile(toPat); err != nil {
 			return false, Evidence{}, fmt.Errorf("invalid to_name_pattern: %w", err)
 		}
-		q += fmt.Sprintf(" AND e2.name ~ $%d", argPos)
+		q += fmt.Sprintf(" AND (e2.name ~ $%d OR (COALESCE(e2.package, '') || '.' || e2.name) ~ $%d)", argPos, argPos)
 		args = append(args, toPat)
 		argPos++
 	}
@@ -581,7 +605,7 @@ func (e *Evaluator) evalClaimExists(
 		var toID *uuid.UUID
 		var fromName, toName string
 		if err := rows.Scan(&id, &fromID, &toID, &fromName, &toName); err != nil {
-			continue
+			return false, Evidence{}, fmt.Errorf("decode policy evidence: %w", err)
 		}
 		ev.ClaimIDs = append(ev.ClaimIDs, id)
 		ev.EntityIDs = append(ev.EntityIDs, fromID)
@@ -592,6 +616,9 @@ func (e *Evaluator) evalClaimExists(
 		}
 		ev.ReasoningNotes = append(ev.ReasoningNotes,
 			fmt.Sprintf("claim %s: %s -> %s", claimType, fromName, toName))
+	}
+	if err := rows.Err(); err != nil {
+		return false, Evidence{}, fmt.Errorf("iterate policy evidence: %w", err)
 	}
 
 	if len(ev.ClaimIDs) == 0 {
@@ -628,13 +655,16 @@ func (e *Evaluator) evalContradictionExists(
 		var id, sourceID uuid.UUID
 		var rawTarget, reason string
 		if err := rows.Scan(&id, &sourceID, &rawTarget, &reason); err != nil {
-			continue
+			return false, Evidence{}, fmt.Errorf("decode policy evidence: %w", err)
 		}
 		ev.ContradictionIDs = append(ev.ContradictionIDs, id)
 		ev.EntityIDs = append(ev.EntityIDs, sourceID)
 		ev.ReasoningNotes = append(ev.ReasoningNotes,
 			fmt.Sprintf("contradiction: source=%s target=%s reason=%s",
 				sourceID, rawTarget, reason))
+	}
+	if err := rows.Err(); err != nil {
+		return false, Evidence{}, fmt.Errorf("iterate policy evidence: %w", err)
 	}
 
 	if len(ev.ContradictionIDs) == 0 {
@@ -653,7 +683,10 @@ func (e *Evaluator) evalVerificationMissing(
 	exported := paramBool(pred.Params, "exported")
 	limit := paramInt(pred.Params, "limit", 25)
 
-	root := e.workspaceRoot(ctx, tenantID, workspaceID)
+	root, err := e.workspaceRoot(ctx, tenantID, workspaceID)
+	if err != nil {
+		return false, Evidence{}, err
+	}
 	q := `
 		SELECT e.id, e.name, e.kind, COALESCE(e.package, '')
 		FROM entities e
@@ -698,11 +731,14 @@ func (e *Evaluator) evalVerificationMissing(
 		var id uuid.UUID
 		var name, kind, pkg string
 		if err := rows.Scan(&id, &name, &kind, &pkg); err != nil {
-			continue
+			return false, Evidence{}, fmt.Errorf("decode policy evidence: %w", err)
 		}
 		ev.EntityIDs = append(ev.EntityIDs, id)
 		ev.ReasoningNotes = append(ev.ReasoningNotes,
 			fmt.Sprintf("missing verification: %s.%s (%s)", pkg, name, kind))
+	}
+	if err := rows.Err(); err != nil {
+		return false, Evidence{}, fmt.Errorf("iterate policy evidence: %w", err)
 	}
 
 	if len(ev.EntityIDs) == 0 {
@@ -725,9 +761,12 @@ func (e *Evaluator) evalLanguageMatches(
 		return true, Evidence{}, nil
 	}
 
-	root := e.workspaceRoot(ctx, tenantID, workspaceID)
+	root, err := e.workspaceRoot(ctx, tenantID, workspaceID)
+	if err != nil {
+		return false, Evidence{}, err
+	}
 	var count int
-	err := e.querier().QueryRow(ctx, `
+	err = e.querier().QueryRow(ctx, `
 		SELECT COUNT(*)::int FROM entities
 		WHERE tenant_id = $1 AND workspace_id = $2
 		  AND kind != 'external'
@@ -881,7 +920,7 @@ func (e *Evaluator) evalTransitiveClaimExists(
 		var depth int
 		var tracePath string
 		if err := rows.Scan(&claimID, &rootID, &targetID, &depth, &tracePath); err != nil {
-			continue
+			return false, Evidence{}, fmt.Errorf("decode policy evidence: %w", err)
 		}
 		ev.ClaimIDs = append(ev.ClaimIDs, claimID)
 		ev.EntityIDs = append(ev.EntityIDs, rootID)
@@ -892,6 +931,9 @@ func (e *Evaluator) evalTransitiveClaimExists(
 		}
 		ev.ReasoningNotes = append(ev.ReasoningNotes,
 			fmt.Sprintf("transitive %s (%d hops): %s", claimType, depth, tracePath))
+	}
+	if err := rows.Err(); err != nil {
+		return false, Evidence{}, fmt.Errorf("iterate policy evidence: %w", err)
 	}
 
 	if len(ev.ClaimIDs) == 0 {
@@ -962,7 +1004,10 @@ func (e *Evaluator) evalLayerViolationWithOpts(
 	if !includeTypeOnly {
 		q += " AND NOT COALESCE(c.is_type_only, false)"
 	}
-	root := e.workspaceRoot(ctx, tenantID, workspaceID)
+	root, err := e.workspaceRoot(ctx, tenantID, workspaceID)
+	if err != nil {
+		return false, Evidence{}, err
+	}
 	args := []any{tenantID, workspaceID, fromLayer, toLayer, limit, root}
 	if !includeFixtures && !strings.EqualFold(strings.TrimSpace(subjectID), "HandleCheckout") {
 		q += nonFixtureWhere("e1.file_path", "$6", false)
@@ -984,12 +1029,15 @@ func (e *Evaluator) evalLayerViolationWithOpts(
 		var claimID, fromID, toID uuid.UUID
 		var cType, fromPkg, fromName, fromFile, toPkg, toName string
 		if err := rows.Scan(&claimID, &fromID, &toID, &cType, &fromPkg, &fromName, &fromFile, &toPkg, &toName); err != nil {
-			continue
+			return false, Evidence{}, fmt.Errorf("decode policy evidence: %w", err)
 		}
 		ev.ClaimIDs = append(ev.ClaimIDs, claimID)
 		ev.EntityIDs = append(ev.EntityIDs, fromID, toID)
 		ev.ReasoningNotes = append(ev.ReasoningNotes,
 			fmt.Sprintf("layer violation (%s): %s.%s (%s) -> %s.%s", cType, fromPkg, fromName, fromFile, toPkg, toName))
+	}
+	if err := rows.Err(); err != nil {
+		return false, Evidence{}, fmt.Errorf("iterate policy evidence: %w", err)
 	}
 
 	if len(ev.ClaimIDs) == 0 {
@@ -1068,11 +1116,14 @@ func (e *Evaluator) evalCycleExists(
 		var cycleStr string
 		var depth int
 		if err := rows.Scan(&entID, &cycleStr, &depth); err != nil {
-			continue
+			return false, Evidence{}, fmt.Errorf("decode policy evidence: %w", err)
 		}
 		ev.EntityIDs = append(ev.EntityIDs, entID)
 		ev.ReasoningNotes = append(ev.ReasoningNotes,
 			fmt.Sprintf("dependency cycle (%d packages): %s", depth, cycleStr))
+	}
+	if err := rows.Err(); err != nil {
+		return false, Evidence{}, fmt.Errorf("iterate policy evidence: %w", err)
 	}
 
 	if len(ev.EntityIDs) == 0 {
@@ -1122,11 +1173,14 @@ func (e *Evaluator) evalBlastRadiusExceeds(
 		var name, pkg string
 		var count int
 		if err := rows.Scan(&id, &name, &pkg, &count); err != nil {
-			continue
+			return false, Evidence{}, fmt.Errorf("decode policy evidence: %w", err)
 		}
 		ev.EntityIDs = append(ev.EntityIDs, id)
 		ev.ReasoningNotes = append(ev.ReasoningNotes,
 			fmt.Sprintf("high blast radius: %s.%s has %d inbound dependents (threshold=%d)", pkg, name, count, maxCallers))
+	}
+	if err := rows.Err(); err != nil {
+		return false, Evidence{}, fmt.Errorf("iterate policy evidence: %w", err)
 	}
 
 	if len(ev.EntityIDs) == 0 {

@@ -18,6 +18,11 @@ import (
 type Parser struct{}
 
 // NewParser constructs a pure-Go TypeScript parser.
+// tsParserBackend is part of every cache key: the tree-sitter and fallback
+// parsers extract different modules from the same source, and both builds
+// share one cache directory.
+const tsParserBackend = "fallback"
+
 func NewParser() *Parser {
 	return &Parser{}
 }
@@ -406,8 +411,10 @@ func parseTSImportClause(clause, source string, line int) Import {
 		Line:        line,
 	}
 	c := strings.TrimSpace(clause)
-	if strings.HasPrefix(c, "type ") {
-		c = strings.TrimSpace(c[len("type "):])
+	if strings.HasPrefix(c, "type ") || strings.HasPrefix(c, "type\t") {
+		// `import type ...` / `export type ... from`: matches the cgo parser.
+		imp.IsTypeOnly = true
+		c = strings.TrimSpace(c[len("type"):])
 	}
 	if strings.HasPrefix(c, "* as ") {
 		imp.Namespace = strings.TrimSpace(strings.TrimPrefix(c, "* as "))
@@ -421,11 +428,16 @@ func parseTSImportClause(clause, source string, line int) Import {
 		bEnd := strings.LastIndex(c, "}")
 		if bEnd > bStart {
 			inner := c[bStart+1 : bEnd]
+			totalNamed, typeNamed := 0, 0
 			for _, spec := range strings.Split(inner, ",") {
 				s := strings.TrimSpace(spec)
-				s = strings.TrimSpace(strings.TrimPrefix(s, "type "))
 				if s == "" {
 					continue
+				}
+				totalNamed++
+				if strings.HasPrefix(s, "type ") {
+					typeNamed++
+					s = strings.TrimSpace(s[len("type "):])
 				}
 				if asIdx := strings.Index(s, " as "); asIdx >= 0 {
 					orig := strings.TrimSpace(s[:asIdx])
@@ -440,6 +452,9 @@ func parseTSImportClause(clause, source string, line int) Import {
 					imp.Names = append(imp.Names, s)
 					imp.NameAliases[s] = s
 				}
+			}
+			if totalNamed > 0 && typeNamed == totalNamed && imp.Default == "" {
+				imp.IsTypeOnly = true
 			}
 		}
 		return imp

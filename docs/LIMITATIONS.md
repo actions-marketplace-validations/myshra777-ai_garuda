@@ -1,6 +1,6 @@
 # What Garuda Can and Cannot Guarantee
 
-> Release-specific caveat: [stable Engine](https://github.com/myshra777-ai/garuda/releases/latest) and [RC1](https://github.com/myshra777-ai/garuda/releases/tag/v2.0.0-rc.1) are distinct builds. RC1 includes policy lifecycle and installer corrections. The 11 December merged development revision is newer than these historical artifacts; commercial acceptance is separate; see [research record](benchmarks/RESEARCH_RECORD.md).
+> Release scope: this page describes [Engine v2.1.0](https://github.com/myshra777-ai/garuda/releases/tag/v2.1.0) (16 December 2026). Teams and Harness commercial acceptance is separate; see the [research record](benchmarks/RESEARCH_RECORD.md).
 
 Garuda is built around epistemic honesty: every check separates what was deterministically observed from what was inferred or could not be verified. This page documents the technical boundaries of the open-source Garuda Engine (check your installed release), **Garuda Teams**, and **Garuda Harness**.
 
@@ -14,6 +14,22 @@ Garuda is built around epistemic honesty: every check separates what was determi
 | **AI repairs & workarounds** | Supplies a grounded repair brief (affected symbols, rules, and violations) to your chosen LLM (Claude, Codex, Gemini, Cursor) and rechecks the resulting diff. | Garuda does not independently guarantee that an LLM-generated workaround preserves every business behavior; automated tests and human review remain required. |
 | **Agent enforcement** | Pre-edit and post-edit Talon hooks for Cursor, Claude Code, Codex, and Git. | Local developer/agent hooks can always be bypassed; required GitHub CI status checks are the actual merge enforcement boundary. |
 | **Cryptographic ledger** | Seals check receipts and revisions in a tamper-evident RFC 6962 Merkle tree. | Proves the integrity and reproducibility of recorded evidence—not the completeness or semantic perfection of the underlying analysis. |
+
+## Current release boundaries
+
+- **Test files are reported, not yet used as gate evidence.** `talon guard`, `garuda check` and `garuda pr-brief` list each changed Go test file with its build inclusion and test identities, and CI runs exactly those tests and records a receipt. Test files still count as coverage gaps in the gate until test-aware gate evidence ships ([#208](https://github.com/myshra777-ai/garuda/issues/208)).
+- **Some languages are not analysed.** SQL, shell, Ruby and PowerShell files are reported as languages Garuda does not analyse yet. Java remains beta.
+- **Merged multi-language graphs collapse duplicate edges.** Every supported language in a repository is analysed into one graph. When several languages are merged, exact duplicate relationships (same source, target and type, e.g. one import on two lines) keep only one evidence line; single-language Python analyses keep both ([#232](https://github.com/myshra777-ai/garuda/issues/232)). No distinct dependency is lost.
+- **One repository per workspace.** Each Engine workspace analyses a single repository, and multiple enabled repositories fail closed. Cross-repository analysis and the organization-wide graph are part of [Garuda Teams](PAID_TIERS_AND_CAPABILITIES.md).
+- **ADR-0004.** Two claims recovered from history have no established origin.
+- **The strict gate can return REVIEW for partial coverage.** It did so on Garuda's own `v1.9.16...v2.0.0` diff, with 0 net-new violations: 126 of 379 changed files were analysed, and most of the rest were test files, scripts and unsupported languages. Treat REVIEW on your repositories the same way, and inspect the coverage gaps before merging.
+
+## Business logic and decision boundaries
+
+- Supplied-value comparison does not automatically derive business metrics or root cause. Candidate symbol matching, team weights and fan-in are heuristics, not semantic formula equivalence or proof of ownership.
+- Scoped decision contradictions use specific rule/token checks; arbitrary natural-language contradictions are not established. Quarantine and configured policy gates must be distinguished from universal enforcement.
+- Reconciliation records, receipts and graph evidence do not establish statutory compliance or financial correctness. Human domain review and tests remain required.
+- `scripts/demo_active_contradiction.sh` is illustrative scripted output, not a live test. See [Data & Logic Audit](DATA_AND_LOGIC_AUDIT_GUIDE.md).
 
 ## Practical boundaries — December 2026
 

@@ -1,21 +1,27 @@
-# Garuda Use Cases & Enterprise Failure Patterns
+# What can I do with Garuda?
 
-**Know what a software change can break before it reaches your customers.**
-*Understand every system. Govern every change. Orchestrate every agent.*
+**Before you merge, find out what depends on your change and whether it breaks a team rule.** The same checks apply whether you wrote the code or an AI assistant did.
 
-Garuda connects graph-visible code dependencies, API contracts (`P5`), and supplied runtime evidence (`P7`) to build a broader change-impact assessment—while explicitly reporting what it cannot verify. See [`docs/LIMITATIONS.md`](LIMITATIONS.md) for a complete list of what Garuda can and cannot guarantee.
+## 1. Practical Use Cases
 
-## 1. Eight Practical Use Cases
+| Your question | What to do | What to look for |
+|---|---|---|
+| Where do I start in this repo? | Ask a [connected assistant](PROMPT_GUIDE.md) to trace one request from its entry point. | Follow the files and functions it finds. Ask where the trail ends. |
+| Can I delete this function? | Ask for direct and indirect callers. | Check affected services and tests. Missing callers can mean incomplete coverage. |
+| Did my AI introduce a new problem? | [Set up rules](../QUICKSTART.md), then run `garuda check . --diff HEAD` on uncommitted edits. | Review new violations, source lines and anything the check skipped. |
+| Will an API change affect clients? | Run `garuda contract` with a supported OpenAPI, Protobuf or GraphQL definition. | Review detected mismatches and test the clients that rely on the changed fields. |
+| Can I share proof of the check? | Save the result in a workflow that issues a cryptographic receipt. | Use the receipt to check the integrity of the recorded evidence. It covers only the saved check. |
+| Can another assistant continue my work? | Save a handoff and open the same workspace with a compatible client. | Confirm the revision, decisions and remaining work. Private chat history stays with the original client. |
+
+## More workflows and availability
 
 | What you want to do | How Garuda helps | Availability |
 | :--- | :--- | :--- |
-| **Understand an unfamiliar application** | Maps packages, symbols, services, and core architectural hubs into one queryable graph. | Available Today (Engine) |
-| **Change or remove a function** | Identifies graph-visible affected callers, services, and entrypoints before merge. | Available Today (Engine) |
-| **Update an API** | Detects recognizable OpenAPI/Protobuf/GraphQL mismatches and breaking changes (`garuda contract`). | Available Today (Engine) |
-| **Deploy a feature safely** | Evaluates changes against written team rules, ADRs, and evidence coverage (`ALLOW / WARN / REVIEW / BLOCK`). | Available Today (Engine) |
 | **Protect customer data** | Flags configured destructive-operation and persistence-boundary risks before rollout. | Available Today (Engine) |
-| **Check business calculations** | Compares team formula conventions, rules, and scaling/unit inconsistencies. | Available Today (Engine) |
+| **Check business calculations** | Compares supplied metric values and surfaces candidate implementation symbols and contextual review weights; actual formula semantics and root cause need human validation. | Available Today (Engine) |
 | **Review production behavior** | Reconciles supplied OpenTelemetry OTLP/JSON traces against indexed static symbols (`garuda runtime reconcile`). | Available Today (Engine) |
+| **Reconcile contradictory decisions** | Scoped decision-title/technology-token checks and quarantine of conflicting proposals; verify actual governance configuration. | Engine within supported scope |
+| **Maintain institutional knowledge** | Local document intelligence and history foundations today; external connectors and self-maintenance remain planned. | Engine foundations · KB planned |
 | **Work with multiple AI agents** | Briefings, pre/post-edit Talon hooks, and handoffs in the open-source Engine; governed multi-agent orchestration, budgets, and Change Passports in private **Garuda Harness**. | Engine (Today) · Harness (In Dev) |
 
 ## Practical acceptance scenarios
@@ -31,15 +37,16 @@ Garuda connects graph-visible code dependencies, API contracts (`P5`), and suppl
 
 These limitations were identified through testing and practical use. Broader coverage is a next-release priority, subject to verification. See [limitations](LIMITATIONS.md).
 
-## 2. Grounded Impact Assessment & LLM Workaround Loop
+## 2. Review an AI edit before merging
 
-Traditional linters, unit tests, and diff-only AI reviewers inspect isolated files. Garuda builds a broader, evidence-backed change-impact assessment and pairs cleanly with your LLM of choice:
+Suppose your team requires payment handlers to use the storage layer. Your assistant adds a direct database call instead.
 
-1. **Garuda identifies affected components and constraints** across graph-visible AST callers, `services.yaml` services, recognizable API contracts (`P5`), and supplied OTel traces (`P7`)—explicitly flagging unknowns and coverage gaps.
-2. **Garuda supplies a grounded repair brief** (affected symbols, violated rules, and exact `file:line` evidence).
-3. **Your chosen LLM (Claude, Codex, Gemini, Cursor) proposes a workaround** (for example, a non-breaking adapter or deprecation shim).
-4. **Garuda rechecks the resulting change** against configured policies and available evidence, sealing the receipt in the RFC 6962 Merkle ledger.
-5. **Automated tests and human approval** complete the merge gate. *(Garuda does not independently guarantee that an LLM workaround preserves every business behavior without tests and human review.)*
+1. **Check the diff.** With the relevant rule enabled, look for a violation pointing to the handler and source line.
+2. **Ask for a focused fix.** “Route this write through the existing storage layer. Leave unrelated code alone.”
+3. **Run the same check again.** Confirm the new violation is gone and review coverage. A supported saved check can issue a receipt for the audit trail.
+4. **Test the behavior.** Verify that successful payments are saved and failed payments leave the expected state. Share the result with the reviewer.
+
+[See what the Engine can verify](LIMITATIONS.md).
 
 ```text
   [1. Edited Symbol]              [2. Graph-Visible Callers]       [3. Contracts (P5) & OTel (P7)]
@@ -74,7 +81,7 @@ To keep provenance transparent, we separate our **anonymized founder-observed sc
 
 #### Case 2: The 10× Financial Scaling Mismatch (48 Crore vs. 4.8 Crore)
 - **What happened:** A pricing or reporting calculation applied a different unit multiplier than a downstream settlement service (for example, reporting **48 Crore vs. 4.8 Crore**—a 10× discrepancy—or double-applying a 100× sub-unit conversion), passing compilation because both sides used standard numeric types.
-- **How Garuda helps:** Garuda's Data & Logic Audit compares team formula conventions and surfaces scaling discrepancies alongside downstream consumers of shared pricing helpers.
+- **How Garuda helps:** Garuda's Data & Logic Audit compares supplied figures and offers candidate symbol leads; investigate actual pricing helpers, units and downstream effects before attributing root cause.
 
 #### Case 3: The Ghost API Dependency After a Backend Cleanup (`P5`)
 - **What happened:** A backend PR renamed an internal route and removed a response field while backend tests stayed green—breaking a frontend screen that still called the old path with silent 404/500 errors.

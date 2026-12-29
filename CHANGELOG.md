@@ -4,11 +4,97 @@ All notable changes to Garuda (`github.com/myshra777-ai/garuda`) are documented 
 
 ## [Unreleased]
 
-### Development source — 2026-12-11
-- Expanded supported language extraction, graph identity and local repository knowledge retrieval.
-- Improved incremental graph refresh, policy verification, portable MCP compatibility and CI reporting.
-- Recorded known-fixture architecture and retrieval regressions, responsiveness and local platform acceptance in the [December 11 evidence update](docs/benchmarks/DECEMBER_2026_UPDATE.md).
-- Merged [#195](https://github.com/myshra777-ai/garuda/pull/195); stable artifact acceptance and matched unseen validation remain separate. Review [practical limitations](docs/LIMITATIONS.md) before adoption.
+## [v2.1.1] - 2026-12-24 — Python and JavaScript accuracy, reproducible fingerprints, stricter MCP arguments
+
+A correctness patch. Engine stops silently losing or misattributing code, graph fingerprints are reproducible across checkouts, and the MCP server rejects arguments it would previously have ignored.
+
+### Fixed
+- Python: code after an inline triple-quoted string holding the other quote and a bracket (`r"""import\(['"]x['"]\)"""`) was buffered as one statement and lost; Graphify's 15,593-line `extract.py` lost every function after line 3,096 (#254).
+- Python: a line that closes one triple-quoted string and opens the next (`""" + PART + """`) inverted string state for the rest of the file (#254).
+- Python: parenthesised imports (`from m import (a, b,)`) were read as one name, so calls fell back to name guessing and could bind to a different function with the same name (#254).
+- Python: f-strings that reuse their delimiter inside a replacement field (3.12+) and `def` headers continued with a backslash hid the definitions that followed (#257, #260).
+- Go: calls inside package-level `var`/`const` initializers (every cobra `RunE`) were dropped or credited to the preceding function; on this repository 386 edges were added and 257 misattributed ones removed (#242).
+- The graph fingerprint included the absolute checkout path, so the same commit analysed from two directories reported different fingerprints (#240).
+- TypeScript/JavaScript: the parse cache was shared by the tree-sitter (CGO) and fallback parsers without recording which one produced an entry. A CGO build (including `go test`) could cache a module missing a function, and shipped binaries then served it (#261).
+- MCP: an argument a tool does not accept was dropped silently; `find_entity({"query": …})` returned the workspace's top 50 entities instead of an error (#241).
+
+### Added
+- MCP `GARUDA_MCP_TOOLSET=core` / `--toolset core` advertises 13 tools (about 2.3k tokens of schema instead of 9.1k), `garuda-mcp --schema-costs` lists each tool's schema size, and a CI budget gate keeps both toolsets from growing unnoticed. The default stays `full` (#243).
+- `scripts/agent_handoff.py`: publish, discover and verify agent-to-agent handoffs through the existing continuity tools; tested Claude → Codex → Claude (#256, #258).
+- The npm launcher's offline guided tour (`garuda-guard demo --offline`) needs no server, database or API key (#249).
+- Dashboard: workspace overview by default and navigation grouped by task (#244).
+
+### Changed
+- MCP `tools/call` now rejects unrecognised arguments with an error listing the accepted ones. Clients that sent extra keys must drop them (#241).
+- README and docs lead with verifying your own and AI changes (#245–#248).
+- `golang.org/x/crypto` 0.62.0 (#253).
+
+### Upgrade notes
+- Stored graph fingerprints change once (#240); re-index each workspace after upgrading.
+- The TypeScript/JavaScript parse cache is rebuilt on first use (#261).
+
+## [v2.1.0] - 2026-12-16 — Every language in a repository, Talon beyond Go, test-file evidence, release check in CI
+
+A correctness release: Engine now sees more of each repository, and release evidence is produced in CI.
+
+### Added
+- Every supported language present in a repository is analysed into one graph; detection uses source files and nested project markers, not only the root marker (#223).
+- Static test-file evidence: `talon guard`, `garuda check` and `garuda pr-brief` report each changed Go test file's build inclusion under the active GOOS/GOARCH/cgo/tags, its Test/Benchmark/Fuzz/Example identities and SHA-256 (#226, #233). Report-only; no gate reads it yet (#208).
+- CI test-evidence workflow: every pull request runs exactly the tests its changed Go test files define, uncached, and writes a receipt bound to the head commit and file hashes; a skipped, failed, missing or cached test fails the job (#227).
+- Release check in CI (`release-check.yml`, `release` label): strict evaluation on six targets in the shipped no-cgo configuration, expected tests since the last release, schema upgrade from the last release, and nine G2 boundary cases (#230).
+
+### Fixed
+- Talon publishes and guards graphs for repositories without Go; previously every guard on a TypeScript, Python or Java repository returned BLOCK with INCONCLUSIVE coverage (#224).
+- Entity rows for Go files record language `go` on every write path; the full save stored an empty value while incremental sync stored `go` (#231).
+- `claim_exists` matched `from_name_pattern` and `to_name_pattern` only against an entity's short name, so the package-qualified patterns used in the docs and shipped policies (`^fmt\.Printf$`, `^(database/sql|github.com/jackc/pgx.*)$`) never matched, and the policy returned ALLOW. Patterns now match the short name or `package.name` (#237).
+- Slice and array composite literals (`[]tls.CurveID{...}`) now record a REFERENCES edge to their element type, as struct literals already did (#237).
+- `check` and `talon` keep an explicit `--cgo` when they re-index before a verdict. `--cgo=false` was dropped, the graph was rebuilt with CGO on, and the verdict reported a false CRITICAL CGO drift (#237).
+- Loading standard-library export data written by a newer Go toolchain no longer panics. The import fails closed with an error naming the Go version, and the analysis is marked incomplete (#236).
+
+### Changed
+- Documentation presents one repository per workspace as the Engine/Teams edition boundary (#225); limitations updated (#221).
+
+### Known limits
+- `transitive_claim_exists` still matches short names only, and `claim_exists` evidence (and so baseline counts) is capped by `limit` (default 25).
+- A Garuda binary built with an older Go cannot load export data from a newer installed Go; such imports are reported unresolved (#236). Build Garuda with the Go version the repository requires.
+- Test files remain coverage gaps in the strict gate until test-aware gate evidence ships (#208 phase 2).
+- Merged multi-language graphs collapse exact duplicate relationships (#232).
+
+### Upgrade
+- No new migrations. Back up PostgreSQL first; re-run `garuda analyze --save` to pick up newly analysed languages.
+
+## [v2.0.0] - 2026-12-14 — JavaScript support, incremental analysis, integrity repairs, repository knowledge
+
+Published on GitHub on 14 December 2026 (16:25 UTC); embedded release metadata retains the declared date of 15 December 2026. First stable Engine release since v1.9.16. It replaces the v2.0.0-rc.1 prerelease. Garuda Teams and Garuda Harness have separate release gates.
+
+### Added
+- JavaScript analysis: `.js`, `.mjs`, `.cjs` and `.jsx` files, CommonJS, dynamic `import()` and `allowJs` (#190).
+- Repository-local documentation indexing and token-bounded context retrieval (#197; migrations 109 and 111).
+- Continuity Envelope (r7.v1) contract validation, with secret hygiene, inspection that does not consume the envelope, and drift guards that fail closed (#199).
+- Per-workspace policy registry that preserves definitions and keeps tombstones for retired policies (migrations 106–107). `--reactivate` for retired policies (#188).
+- Portable MCP tool naming, giving 60 tools in each naming profile (#186).
+- Native Windows and macOS acceptance workflow (#216).
+
+### Changed
+- Incremental analysis: dependency-aware AST and disk caching, delta graph persistence, and a Talon governance cache (#198). Cached Go export data, parallel TypeScript parsing and batched database writes (#200).
+- Offline Go `replace` and `GOMODCACHE` dependencies are resolved, and unresolved imports are reported explicitly (#194).
+- A policy whose scope is absent now returns INCONCLUSIVE instead of passing (#188).
+- The starter policy's reason text now reads "Requires human review before merge". The earlier co-sign wording described a mechanism that did not exist; the predicate is unchanged.
+
+### Fixed
+- Stale authorization: a policy or graph change made during a write-mode evaluation can no longer yield a stale ALLOW or seal a ledger leaf for an invalid decision (#215).
+- Merkle genesis: two concurrent first appends no longer conflict (#215).
+- Knowledge is bound to its repository, evidence errors fail closed, and stale contracts are reported as inapplicable (#215).
+- Tenant and workspace isolation now fails closed across MCP tools and session resume, and the path filter is anchored (#186, #195).
+- TypeScript and JavaScript: literal, type-only and cross-extension imports are extracted (#196), including in the static (no-cgo) release parser (#217).
+- The dynamic-import diagnostic no longer reports false positives on strings and regexes (#192). Fixture filters match repository-relative paths only (#193).
+- Hygiene reports leave test suites out of duplicate and dead-symbol findings (#187).
+- `garuda doctor` detects Antigravity's portable MCP profile (#189).
+- Binary provenance is now reliable when built from a git worktree (#203). Native PostgreSQL installer provisioning is fixed (#167, #173).
+- Test tooling can no longer write to a non-disposable database (#202, #205, #207).
+
+### Upgrade
+- Migrations 106–111. Back up PostgreSQL first. The upgrade from the v1.9.16 schema, and a second run of it, were verified on PostgreSQL 16.
 
 ## [v1.9.15] - 2026-12-04 — PR Change Brief, P11 Change History, P12 Reports & Briefs, MCP OAuth 2.1 & Offline Access Keys
 

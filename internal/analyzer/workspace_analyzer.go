@@ -74,8 +74,15 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 	rawHashes := make(map[string][]byte, len(sortedPkgPaths))
 	rawImports := make(map[string][]string, len(sortedPkgPaths))
 	manifestDigest := computeWorkspaceManifestHash(ws)
-	buildSuffix := fmt.Sprintf("|%s|%s/%s|cgo=%t|tags=%s",
-		filepath.Clean(ws.RootPath), buildCtx.TargetOS, buildCtx.TargetArch, buildCtx.CGOEnabled, strings.Join(buildCtx.BuildTags, ","))
+	buildSuffix := fmt.Sprintf("|%s/%s|cgo=%t|tags=%s",
+		buildCtx.TargetOS, buildCtx.TargetArch, buildCtx.CGOEnabled, strings.Join(buildCtx.BuildTags, ","))
+	// Cached package data carries absolute file paths, so cache entries stay
+	// bound to this checkout's root; the graph fingerprint must not be.
+	rootSalt := []byte("|root=" + filepath.Clean(ws.RootPath))
+	packageCacheKey := func(compositeHash []byte) []byte {
+		sum := sha256.Sum256(append(append([]byte(nil), compositeHash...), rootSalt...))
+		return sum[:]
+	}
 
 	for _, pkgPath := range sortedPkgPaths {
 		dirPath := ws.PackageRoots[pkgPath]
@@ -147,7 +154,7 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 
 		var cacheHit bool
 		if opts.Cache != nil {
-			cached, hit, err := opts.Cache.GetPackage(ctx, opts.TenantID, pkgPath, treeHash)
+			cached, hit, err := opts.Cache.GetPackage(ctx, opts.TenantID, pkgPath, packageCacheKey(treeHash))
 			if err == nil && hit && cached != nil && cached.ActiveFiles > 0 {
 				cachedPackages++
 				cachedActiveFiles += cached.ActiveFiles
@@ -331,7 +338,7 @@ func AnalyzeWorkspaceWithOptions(ctx context.Context, ws *WorkspaceContext, opts
 					genList = append(genList, fname)
 				}
 			}
-			_ = opts.Cache.PutPackage(ctx, opts.TenantID, cp.pkgPath, packageHashes[cp.pkgPath], CachedPackageData{
+			_ = opts.Cache.PutPackage(ctx, opts.TenantID, cp.pkgPath, packageCacheKey(packageHashes[cp.pkgPath]), CachedPackageData{
 				ActiveFiles:     len(cp.files),
 				Entities:        cp.entities,
 				Relationships:   pkgRels,
@@ -952,9 +959,27 @@ func extractWorkspaceRelationships(fset *token.FileSet, pkgPath string, files []
 	// ─── 2. CALLS edges ───
 	for _, file := range files {
 		var currentCaller string
+		topLevel := make(map[ast.Decl]bool, len(file.Decls))
+		for _, d := range file.Decls {
+			topLevel[d] = true
+		}
 
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch node := n.(type) {
+			case *ast.GenDecl:
+				// A call inside a package-level var or const initializer
+				// (cobra's `var cmd = &cobra.Command{RunE: func(...) {...}}`)
+				// belongs to the package, as its REFERENCES do. Without this
+				// reset such calls were dropped before the first function in
+				// the file and credited to the preceding function after it.
+				if topLevel[node] {
+					currentCaller = ""
+					if node.Tok == token.VAR || node.Tok == token.CONST {
+						currentCaller = pkgPath
+					}
+				}
+				return true
+
 			case *ast.FuncDecl:
 				if node.Recv != nil && len(node.Recv.List) > 0 {
 					recv := types.ExprString(node.Recv.List[0].Type)
@@ -1504,6 +1529,13 @@ func extractCompositeLitTypeName(expr ast.Expr, info *types.Info) string {
 		return ""
 	}
 	t := tv.Type
+	// []T{...} and [n]T{...} construct values of T.
+	switch c := t.(type) {
+	case *types.Slice:
+		t = c.Elem()
+	case *types.Array:
+		t = c.Elem()
+	}
 	if ptr, ok := t.(*types.Pointer); ok {
 		t = ptr.Elem()
 	}

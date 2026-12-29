@@ -2,6 +2,14 @@
 
 Status: public research ledger, updated 11 December 2026. This record distinguishes founder-reported historical experiments, published reproducibility data, and pending experiments. It is not an independent certification.
 
+## Expanded specialist research
+
+The expanded December research programme evaluated **30 repositories and eight external tools**, with six additional repositories reserved for unseen validation. The AGY-5.1 specialist phase recorded 567 local trials and 90/90 matching normalized graph fingerprints; its per-repository scorecard totals 781,355 entities and 1,309,223 relationships. These are recorded frozen-baseline graph counts, not estimates of accuracy or full analysis coverage. The later repaired candidate achieved 100% F1 on 64 known architecture fixtures and 35/35 known retrieval facts; a fresh matched rematch remains pending.
+
+Historical runs were performed at frozen source revisions. The repaired candidate has seen the known labels; the fresh matched rematch and sealed corpus are pending.
+
+For the eight-tool list, scope and recalculated graph totals, see [expanded evidence register](EXPANDED_RESEARCH_SCOPE.md).
+
 ## Research protocol
 
 Set Garuda up to encounter failures. Give each competitor its recommended environment and compare equivalent tasks. Preserve first-run and tuned results separately, including configuration effort. Test the competitors in their domains. Do not treat a missing run as a loss, or a build failure as a false negative; disclose both. Keep original failures and subsequent fixes under separate source identifiers. AI agents are research operators, not the product being ranked.
